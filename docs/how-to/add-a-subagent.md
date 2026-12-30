@@ -48,4 +48,28 @@ It is part of the definition of its agent:
 - Its model calls count for the same user and the same quota.
 - A subagent cannot call another one.
 
+## Several at once
+
+A model may call `task` several times in one step, and those subagents work at the same time. `max_delegations` limits how many there are in one answer, `max_parallel_delegations` how many work at once; the others wait. `agents.max_parallel_delegations` sets the second for all agents, 0 means no limit. Set it when your model server is small or your provider limits requests per minute.
+
+## A team that the agent puts together
+
+For twenty documents, twenty calls of `task` are slow to write for a model, and all twenty answers fill its context. With `delegation_scripts` it writes one short Python script instead that starts the subagents and combines what they find:
+
+```python
+summary = await asyncio.gather(*[reader(task=f"Read contract {n}") for n in range(1, 21)])
+```
+
+```json
+{ "code_interpreter": ["python"], "delegation_scripts": true, "max_delegations": 30, "max_parallel_delegations": 5 }
+```
+
+The tool is `run_workflow`, from the harness's `DynamicWorkflow`. The script has no network and no files, and `agents.code_seconds` limits its own work, not the time it waits.
+
+- Only subagents that read. An agent with a subagent whose tools write or ask the user is refused, and so is one with `files` or `sandbox`. Nobody could be asked in the middle of a script.
+- After a crash the whole script runs again. That is safe because nothing was changed, but the tokens are spent twice. Calls of `task` go on where they stopped.
+- `max_delegations` counts the subagents of scripts apart from those of `task`. Every one spends tokens: set `quota.tokens_per_run` as well.
+
+## When
+
 Worth it: reading a lot to report a little, or a task for a cheaper model. Not worth it: a task with one or two tool calls, because every delegation costs at least two model calls. To hand a conversation to somebody else for good, make [a second agent](add-an-agent.md) and let your application switch. For an agent in another installation see [add-a-remote-agent.md](add-a-remote-agent.md).

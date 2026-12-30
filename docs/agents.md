@@ -53,6 +53,8 @@ The settings are the frame: an agent can only name what exists there, and only m
 | `knowledge` | How it searches there: weights, number of passages, a filter it cannot leave, and `filter_fields` the model may use. See [knowledge.md](knowledge.md#where-to-set-them) |
 | `subagents`, `max_delegations` | Specialists with their own prompt, tools and context. Their actions need approval too |
 | `general_purpose_subagent` | Adds a copy of the agent for long side tasks |
+| `max_parallel_delegations` | How many subagents work at the same time; `agents.max_parallel_delegations` when empty |
+| `delegation_scripts` | The agent may write a script that starts many subagents, see [how-to/add-a-subagent.md](how-to/add-a-subagent.md#a-team-that-the-agent-puts-together) |
 | `planning` | A to-do list for tasks with several steps |
 | `files` | `none`, `scratch` (lives with the conversation) or `persistent` (also `/memories/`, kept for each user) |
 | `long_term_memory` | Loads `/memories/AGENTS.md` into every conversation; the agent keeps it up to date. Needs `persistent` |

@@ -50,7 +50,7 @@ API__SERVE='["admin","agents"]' wallet-assistant-api           # for operators, 
 | `images`, `audio` | `/v1/images`, `/v1/audio` |
 | `knowledge` | `/v1/knowledge-bases`, `/v1/files`, `/v1/document-sources` |
 | `schedules` | `/v1/schedules` |
-| `openai` | `/v1/chat/completions`, `/v1/models` |
+| `openai` | `/v1/responses`, `/v1/chat/completions`, `/v1/models` |
 | `agui` | `/v1/agents/{id}/agui` |
 | `a2a` | `/a2a` |
 | `mcp` | `/mcp` |
@@ -130,7 +130,8 @@ They run in the role `scheduler`. `worker.jobs` changes when: seconds, or a cron
 | `document_sources` | 15 s | Follows the document sources that are due |
 | `conversation_messages` | 5 s | Delivers what conversations wrote to each other |
 | `dependencies` | 15 s | Measures `agentburst_dependency_up`, in every role |
-| `retention` | 1 h | Deletes old conversations, if `retention.conversation_days` is set |
+| `retention` | 1 h | Deletes old conversations, notes and files of memory, as `retention` says |
+| `audit_copy` | 10 s | Sends new entries of the audit trail to `audit.copy_to` |
 | `cleanup` | 1 h | Deletes old idempotency records, webhook deliveries, and images no message has named |
 
 ```yaml
@@ -164,6 +165,64 @@ Your own: [how-to/add-a-periodic-job.md](how-to/add-a-periodic-job.md).
 In Compose: `docker compose exec api wallet-assistant-admin …`.
 
 Backups: [how-to/back-up-and-restore.md](how-to/back-up-and-restore.md).
+
+## Audit trail
+
+Every change writes a row to `audit_logs` in its own transaction: who, what, on which thing. A row holds the hash of the one before, and a trigger refuses changes and deletions. `wallet-assistant-admin verify-audit` recalculates the hashes, and `GET /v1/admin/audit-logs` lists the rows.
+
+### Several chains
+
+The rows of a chain have to be written one after the other, so with one chain all changes wait for each other for the length of a commit. That is fine for most installations. With many approvals, schedules and actions at the same time, use more chains:
+
+```yaml
+audit: { chains: 16 }
+```
+
+| Chains | Entries per second | Wait, median |
+|---|---|---|
+| 1 | 308 | 128 ms |
+| 4 | 790 | 51 ms |
+| 16 | 2604 | 12 ms |
+
+Measured with 40 changes at the same time against PostgreSQL in a container on one machine; yours will differ, the ratio less. Each chain is checked like the only one. Entries about the same thing are always in the same chain; between chains the time tells the order. The number may be raised or lowered at any time, once all processes run a version that knows this setting.
+### A second copy
+
+The trigger does not stop somebody who may change the database itself. For that, let the worker send every entry to a place they have no access to:
+
+```yaml
+audit:
+  copy_to: { backend: s3, bucket: example-audit, region: eu-central-1, retain_days: 365 }
+```
+
+The bucket has to exist, with Object Lock if `retain_days` is set: then nobody can delete or change a copy for that long, not even the owner of the account. The credentials need `s3:PutObject`, and `s3:PutObjectRetention` for the lock. One object holds up to `batch` entries, a line of JSON each: `audit/<chain>/<first>-<last>.jsonl`.
+
+```yaml
+audit:
+  copy_to: { backend: postgres, url: env:AUDIT_DATABASE_URL }
+```
+
+Another database, better on another server and with other administrators. Create the table there; the user in the address needs `INSERT` on it and nothing else:
+
+```sql
+CREATE TABLE agentburst_audit (
+  chain integer NOT NULL, seq bigint NOT NULL, id text NOT NULL, created_at timestamptz NOT NULL,
+  actor text NOT NULL, action text NOT NULL, resource text NOT NULL, detail jsonb NOT NULL,
+  prev_hash text NOT NULL, hash text NOT NULL, PRIMARY KEY (chain, seq)
+);
+```
+
+```yaml
+audit:
+  copy_to: { backend: kafka, url: "kafka:9092", topic: wallet-assistant-audit }
+```
+
+One record for each entry, with the chain as its key. Create the topic, with a retention that fits your rules. The connection has no TLS and no login, as with the other Kafka adapters here, so keep it inside your network.
+
+- Entries arrive some seconds later, in order for each chain. After a crash some come twice; `chain` and `seq` name an entry.
+- When the other place cannot be reached, nothing is lost and chat goes on. The job fails, which you see in the log, and catches up later.
+- What was copied before is sent only once. To fill a new place, stop the worker and empty the table `audit_copied`.
+- To find out whether somebody has changed the database, compare the `hash` of the same `chain` and `seq` in both.
+
 
 ## When something is stuck
 
@@ -210,7 +269,7 @@ flowchart LR
   branch --> look[Read, solve conflicts,<br/>make check test] --> commit[Commit]
 ```
 
-- It works on a new branch and commits nothing. The project has to be a Git repository without open changes.
+- It works on a new branch. Without conflicts it makes one commit there; with conflicts it stops before the commit. Your own branch does not change until you merge. The project has to be a Git repository without open changes.
 - Where you and the template changed the same lines, the file has conflict markers. Everything else is merged, also into files you have changed or renamed.
 - A project made from a template with uncommitted changes has no commit to compare with. Then name the one it is closest to: `--from COMMIT`.
 - Run `wallet-assistant-admin migrate` afterwards. Migrations of the template and your own can carry the same number; then give yours the next one.

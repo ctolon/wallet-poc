@@ -21,7 +21,7 @@ Carries the ids of jobs from the scheduler to the workers, at least once. Each r
 | `redis` | Redis is there anyway | | Streams with a consumer group; a job of a dead worker is taken over after 10 seconds |
 | `kafka` | Kafka is your company's standard | `kafka` | 12 partitions. Kafka cannot redeliver one record, so a failing job holds up its partition while it is repeated |
 | `rabbitmq` | RabbitMQ is there anyway | `rabbitmq` | Quorum queue |
-| `temporal` | You want to see and restart jobs in Temporal's web page | `temporal` | Each job is a workflow. Only ids reach Temporal. `namespace`, `api_key` for Temporal Cloud |
+| `temporal` | You want to see and restart jobs in Temporal's web page | `temporal` | Each job is a workflow. Only ids reach Temporal. `namespace`, `api_key` for Temporal Cloud. `temporal_mode: steps` shows every step: [temporal.md](temporal.md) |
 | `sqs` | AWS | `sqs` | Standard queue; `region`. An `http` address in `url` names another server, such as ElasticMQ |
 | `pubsub` | Google Cloud | `pubsub` | `project`; uses the default credentials |
 | `service_bus` | Azure | `service_bus` | The queues must exist, one for each role; `url` is the connection string. Set their maximum delivery count above `queue.max_deliveries` |
@@ -142,6 +142,13 @@ The packages of `openai` and `anthropic` are always installed.
 
 Reasoning is shown when the server sends it, also as `reasoning_content` or `reasoning` as vLLM and others do. `thinking` of an agent asks for it.
 
+Some models go on better after a tool call when they get their own thinking back. `keep_reasoning: true` beside a model in `llm.models` does that:
+
+- Only the same model gets it, only within the same answer, in the form its provider sent, with the signature. Other models and later answers never see it.
+- It is held in memory and never saved. After a crash or an approval, the model goes on without it.
+- It costs input tokens for every tool call.
+- Leave it off for models that ignore their earlier thinking. Try it with your model before you rely on it: the tests here use a stand-in, not a real provider.
+
 ## Guards
 
 A guard of `guardrails.models` is a chat model from [Models](#models) or a classifier with an HTTP endpoint. What they are for: [harness.md](harness.md#models-as-guards).
@@ -151,6 +158,8 @@ A guard of `guardrails.models` is a chat model from [Models](#models) or a class
 | `tei` | `http://…/predict` of [Text Embeddings Inference](https://github.com/huggingface/text-embeddings-inference) | Names of the model, with the score from which they count | Runs on a CPU. A text that is too long for the model is an error, so set `max_chars` to fit: about three characters for each token |
 | `vllm` | `http://…/classify` of vLLM | Numbers of the classes, such as `1`, as in `id2label` of the model. vLLM names only the likeliest one | `model` is the name vLLM serves |
 | `moderations` | `https://api.openai.com/v1/moderations`, or a service with the same API | Empty: what the service flags. Otherwise its categories with a score | `api_key`, `model` |
+| `litellm` | `http://…/guardrails/apply_guardrail` of a LiteLLM proxy | | `model` is the name of the guardrail there, so every provider LiteLLM knows can be used: [how](how-to/connect-a-guardrail-service.md) |
+| `guardrail` | `http://…/beta/litellm_basic_guardrail_api` of a service with LiteLLM's generic guardrail API | | A small service of your own can have it: [the contract](how-to/connect-a-guardrail-service.md#a-service-of-your-own) |
 
 | For `type: safety` | `llm.models` |
 |---|---|
@@ -187,6 +196,15 @@ A guard of `guardrails.models` is a chat model from [Models](#models) or a class
 - Metrics are always there for Prometheus. Langfuse gets traces with `features.langfuse`. `telemetry.otlp_endpoint` sends OpenTelemetry traces. See [operations.md](operations.md#observability).
 - Secrets come from environment variables and files, and from the stores in [configuration.md](configuration.md#references-to-secrets).
 
+## Copy of the audit trail
+
+`audit.copy_to.backend`, empty by default. The settings and how to check a copy are in [operations.md](operations.md#audit-trail).
+
+| | When |
+|---|---|
+| `s3` | A bucket with object lock keeps it from everybody, also from you |
+| `postgres` | A database whose administrators are other people |
+| `kafka` | A system that watches security already reads from there |
 ## Encryption keys
 
 | `security.keys.store` | Extra | Good to know |

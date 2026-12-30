@@ -31,7 +31,7 @@ class Worker:
         self._slots = asyncio.Semaphore(c.settings.runs.worker_concurrency)
         self._running: set[asyncio.Task[Any]] = set()
         # kind -> (take the lease, do the work)
-        self._jobs: dict[str, tuple[Callable[[str], Awaitable[Any]], Callable[[Any], Awaitable[None]]]] = {
+        self._jobs: dict[str, tuple[Callable[[str], Awaitable[Any]], Callable[[Any], Awaitable[Any]]]] = {
             RUN_JOB: (c.runs.claim, c.runs.execute_claimed),
             DOCUMENT_JOB: (c.knowledge.claim, c.knowledge.index),
             SYNC_JOB: (c.sources.claim, c.sources.sync),

@@ -77,9 +77,9 @@ threads = _table(
 runs = _table(
     "runs", _text("thread_id", sa.ForeignKey("threads.id", ondelete="CASCADE")), _text("agent_id", sa.ForeignKey("agents.id")),
     sa.Column("agent_version", sa.Integer, nullable=False), _text("user_id"), _text("status"), _secret("input"), _secret("output", null=True), _secret("client_headers", null=True), _secret("system_prompt", null=True), _groups(),
-    sa.Column("error", Json), sa.Column("usage", Json, nullable=False), sa.Column("sources", Json, nullable=False, server_default="[]"), sa.Column("metadata", Json, nullable=False),
+    sa.Column("error", Json), sa.Column("usage", Json, nullable=False), sa.Column("sources", Json, nullable=False, server_default="[]", info={"sealed": True}), sa.Column("metadata", Json, nullable=False),
     sa.Column("ephemeral", sa.Boolean, nullable=False), sa.Column("cancel_requested", sa.Boolean, nullable=False), *_lease(),
-    sa.Column("started_at", TS), sa.Column("finished_at", TS), sa.Index(None, "user_id", "created_at"), sa.Index(None, "status", "lease_until"),
+    sa.Column("started_at", TS), sa.Column("finished_at", TS), sa.Column("token_limit", sa.Integer), sa.Index(None, "user_id", "created_at"), sa.Index(None, "status", "lease_until"),
     sa.Index(None, "thread_id", "created_at"),
 )  # fmt: skip
 sa.Index(
@@ -119,11 +119,17 @@ api_keys = _table(
 )  # fmt: skip
 
 audit_logs = _table(
-    "audit_logs", sa.Column("seq", sa.BigInteger, nullable=False, unique=True), _text("actor"), _text("action"), _text("resource"),
-    sa.Column("detail", Json, nullable=False), _text("prev_hash"), _text("hash"),
+    "audit_logs", sa.Column("seq", sa.BigInteger, nullable=False), sa.Column("chain", sa.Integer, nullable=False, server_default="0"), _text("actor"), _text("action"), _text("resource"),
+    sa.Column("detail", Json, nullable=False), _text("prev_hash"), _text("hash"), sa.UniqueConstraint("chain", "seq"),
 )  # fmt: skip
 
-memories = _table("memories", _text("user_id", index=True), _secret("text"))
+audit_copied = _table(
+    "audit_copied", sa.Column("seq", sa.BigInteger, nullable=False)
+)  # the id is the number of a chain
+memories = _table(
+    "memories", _text("user_id", index=True), _secret("text"), _text("kind", server_default="fact")
+)
+memory_off = _table("memory_off")  # the id is that of a user who switched it off
 run_vectors = _table(  # what the search by meaning compares; gone with the run
     "run_vectors", _text("run_id", sa.ForeignKey("runs.id", ondelete="CASCADE"), unique=True, index=True), _text("user_id", index=True), _text("model"), _secret("vector"),
 )  # fmt: skip
@@ -148,7 +154,7 @@ live_config = _table(
 )  # fmt: skip
 schedules = _table(
     "schedules", _text("user_id", index=True), _text("agent_id", sa.ForeignKey("agents.id")), _text("cron"), _text("timezone"), _secret("input"),
-    sa.Column("next_run_at", TS, nullable=False), sa.Column("enabled", sa.Boolean, nullable=False), _text("last_run_id", null=True), _text("last_error", null=True), _groups(),
+    sa.Column("next_run_at", TS, nullable=False), sa.Column("enabled", sa.Boolean, nullable=False), _text("last_run_id", null=True), _text("last_error", null=True), _groups(), sa.Column("confirmed_at", TS, nullable=False, server_default=sa.func.now()),
     sa.Index("ix_schedules_due", "next_run_at", **_only(sa.text("enabled"))),
 )  # fmt: skip
 feedback = _table(

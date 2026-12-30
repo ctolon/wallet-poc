@@ -50,6 +50,8 @@ class UnitOfWork(Protocol):
     api_keys: Repository[m.ApiKey]
     audit_logs: Repository[m.AuditLog]
     memories: Repository[m.Memory]
+    memory_off: Repository[m.MemoryOff]
+    audit_copied: Repository[m.AuditCopied]
     run_vectors: Repository[m.RunVector]
     feedback: Repository[m.Feedback]
     knowledge_bases: Repository[m.KnowledgeBase]
@@ -79,7 +81,8 @@ class UnitOfWork(Protocol):
         """Finished runs that the search by meaning does not know yet, newest first."""
         ...
 
-    async def last_audit(self) -> m.AuditLog | None: ...
+    async def last_audit(self, chain: int) -> m.AuditLog | None: ...
+    async def audit_chains(self) -> list[int]: ...
     async def newest_live(self) -> dict[str, int]:
         """The newest version of every name in live_config."""
         ...
@@ -125,7 +128,8 @@ class Job:
 
 
 JobHandler = Callable[[Job], Awaitable["Awaitable[Any] | None"]]
-"""Claims a job and returns the work it started, or None when there is nothing to do."""
+"""Claims a job and returns the work it started, or None when there is nothing to do. When that work ends with a text, the job
+is not over: the text says what follows, and the same job has to be handled again. Only `queue.temporal_mode` leads to it."""
 
 
 class MessageQueue(Protocol):
@@ -386,6 +390,9 @@ class RunContext:
     approvals: Mapping[str, str] = field(default_factory=dict)  # what the agent's definition says about them
     groups: tuple[str, ...] = ()  # of the user
     exposure: Exposure = field(default_factory=Exposure)
+    lease: str | None = (
+        None  # under which the run is executed; a process that lost it may not change anything
+    )
 
 
 @dataclass(frozen=True)
@@ -404,10 +411,21 @@ class RunProbe:
     finished: bool
     pending: list[PendingAction]
     output: str | None
+    next: str = ""  # what follows, in words: `model`, or `tools: ` and their names
 
 
 # interrupt id -> decisions, in the order the actions were requested
 Decisions = dict[str, list[dict[str, Any]]]
+
+
+class AuditSink(Protocol):
+    """A place for a second copy of the audit trail. The same entry may come twice; its chain and seq tell."""
+
+    async def write(self, entries: list[dict[str, Any]]) -> None:
+        """Returns once they are kept. All are of one chain and in order."""
+        ...
+
+    async def close(self) -> None: ...
 
 
 class AgentRuntime(Protocol):
@@ -418,8 +436,17 @@ class AgentRuntime(Protocol):
     def tools(self) -> list[dict[str, Any]]: ...
     async def probe(self, run: m.Run, config: dict[str, Any]) -> RunProbe: ...
     def execute(
-        self, run: m.Run, config: dict[str, Any], ctx: RunContext, decisions: Decisions | None, resume: bool
-    ) -> AsyncIterator[RunEvent]: ...
+        self,
+        run: m.Run,
+        config: dict[str, Any],
+        ctx: RunContext,
+        decisions: Decisions | None,
+        resume: bool,
+        one_step: bool = False,
+    ) -> AsyncIterator[RunEvent]:
+        """`one_step` ends it after the next answer of the model, or after the tools which that answer called."""
+        ...
+
     async def settle(self, run: m.Run, config: dict[str, Any], results: dict[str, dict[str, str]]) -> None:
         """Answer tool calls that earlier runs of the thread left open. `results` maps call id to text."""
         ...
@@ -437,6 +464,9 @@ class AgentRuntime(Protocol):
         ...
 
     async def delete_files(self, user_id: str) -> int: ...
+    async def purge_files(self, before: datetime) -> int:
+        """Delete files under /memories/ that nobody has changed since."""
+        ...
 
 
 # --- keys ---

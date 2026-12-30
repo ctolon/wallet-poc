@@ -72,6 +72,7 @@ Or put a `data:` URL in place of the id. The body then has to fit into `api.max_
 |---|---|
 | `/v1/agents/…` | `images` of a message: ids or `data:` URLs |
 | `/v1/chat/completions` | `{"type": "image_url", "image_url": {"url": "data:image/png;base64,…"}}`; an id works as `url` too |
+| `/v1/responses` | `{"type": "input_image", "image_url": "data:image/png;base64,…"}` |
 | AG-UI | An `image` part whose source is of type `data` |
 | A2A | A part with `raw` bytes and a media type `image/…`. The card names the formats |
 | Web application | Attach, paste or drop |

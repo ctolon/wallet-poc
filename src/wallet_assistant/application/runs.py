@@ -25,6 +25,7 @@ from wallet_assistant.application.ports import (
     UnitOfWork,
     UowFactory,
 )
+from wallet_assistant.application.remembering import without_memory
 from wallet_assistant.domain.errors import (
     AgentburstError,
     BadRequest,
@@ -32,7 +33,7 @@ from wallet_assistant.domain.errors import (
     Expired,
     Forbidden,
     NotFound,
-    RateLimited,
+    QuotaExceeded,
     ValidationFailed,
 )
 from wallet_assistant.domain.forms import form_answer
@@ -73,7 +74,10 @@ class RunPolicy:
     max_input_chars: int
     shutdown_seconds: float
     tokens_per_day: int  # per user; 0 means no limit
+    tokens_per_run: int  # set aside for each run; 0 sets nothing aside
     hitl: Callable[[str], tuple[Sequence[str], int]]  # tool -> (allowed decisions, seconds until expiry)
+    step_by_step: bool = False  # give the run back after every step
+    queued: bool = False  # the queue calls for every step, also for requests that wait for the answer
 
 
 def user_of(principal: Principal) -> str:
@@ -151,9 +155,7 @@ class RunService:
         if sum(len(str(x["content"])) for x in messages) > self._policy.max_input_chars:
             raise ValidationFailed(f"input is longer than {self._policy.max_input_chars} characters")
         async with self._uow() as uow:
-            quota = self._policy.tokens_per_day
-            if quota and await uow.tokens_since(user, now() - timedelta(hours=24)) >= quota:
-                raise RateLimited("the daily token quota is used up")
+            limit = await self._set_aside(uow, user)
             agent = await find_agent(uow, agent_ref, principal)
             if system_prompt:
                 version = await uow.agent_versions.find(limit=1, agent_id=agent.id, version=agent.version)
@@ -184,6 +186,7 @@ class RunService:
                 client_headers=principal.client_headers or None,
                 groups=principal.member_of,
                 system_prompt=system_prompt,
+                token_limit=limit,
             )
             await uow.runs.add(run)  # a partial unique index settles the race between two callers
             title = {} if thread.title or ephemeral else {"title": make_title(messages)}
@@ -195,9 +198,25 @@ class RunService:
             await uow.commit()
         return run
 
+    async def _set_aside(self, uow: UnitOfWork, user: str) -> int | None:
+        """The tokens a new run may use. Runs that are still going count with all that was set aside for them."""
+        day, each = self._policy.tokens_per_day, self._policy.tokens_per_run
+        if not day:
+            return each or None
+        if each:
+            await uow.lock(f"quota:{user}")
+        left = day - await uow.tokens_since(user, now() - timedelta(hours=24))
+        if left <= 0:
+            raise QuotaExceeded("the daily token quota is used up")
+        return min(left, each) if each else None
+
     async def get(self, principal: Principal, run_id: str) -> Run:
         async with self._uow() as uow:
             return await self._owned(uow, principal, run_id)
+
+    async def newest(self, thread_id: str) -> Run:
+        async with self._uow() as uow:
+            return (await uow.runs.find(limit=1, thread_id=thread_id))[0]
 
     async def waiting(self, principal: Principal, thread_id: str) -> Run:
         """The run of this conversation that waits for a decision."""
@@ -250,7 +269,7 @@ class RunService:
                 message = given[approval_id].get("message")
                 if kind == "answer" and not (message or "").strip():
                     raise ValidationFailed("an answer needs a message")
-                if kind == "answer" and approval.args.get("form"):
+                if approval.tool == ASK_USER and kind == "answer" and approval.args.get("form"):
                     message = form_answer(approval.args["form"], message or "")
                 status = ApprovalStatus.REJECTED if kind == "reject" else ApprovalStatus.APPROVED
                 changed = await uow.approvals.cas(
@@ -315,10 +334,24 @@ class RunService:
 
     def start_inline(self, run_id: str) -> asyncio.Task[None]:
         """Execute in this process. The run outlives the request, so a dropped client loses nothing."""
-        task = asyncio.create_task(self.execute(run_id))
+        task = asyncio.create_task(
+            self._through_queue(run_id) if self._policy.queued else self.execute(run_id)
+        )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return task
+
+    async def _through_queue(self, run_id: str) -> None:
+        """Leave it to a worker, and wait until it is over or needs a decision."""
+        async with self._uow() as uow:
+            await uow.outbox.add(OutboxMessage(RUN_JOB, run_id))
+            await uow.commit()
+        async for event in self._bus.subscribe(run_id):
+            if event is None or event.type in END_EVENTS:  # an event may be from before the last decision
+                async with self._uow() as uow:
+                    run = await uow.runs.get(run_id)
+                if not run or run.status not in (RunStatus.QUEUED, RunStatus.RUNNING):
+                    return
 
     async def wait(self, principal: Principal, run_id: str, task: asyncio.Task[None]) -> Run:
         await asyncio.shield(task)
@@ -341,17 +374,27 @@ class RunService:
         if run := await self.claim(run_id):
             await self.execute_claimed(run)
 
-    async def execute_claimed(self, run: Run) -> None:
+    async def execute_claimed(self, run: Run) -> str:
+        """Execute it to its end, or until it needs a decision. With `queued` one step only; then this says what follows."""
+        after = await self._advance(run)
+        while after and not self._policy.queued and (again := await self.claim(run.id)):
+            after = await self._advance(again)
+        return after
+
+    async def _advance(self, run: Run) -> str:
         started, usage = time.monotonic(), dict(run.usage)
         work = asyncio.create_task(self._work(run, usage))
-        guard = asyncio.create_task(self._guard(run, work))
+        guard = asyncio.create_task(self._guard(run, work, usage))
         reason: dict[str, Any] | None = None
         status, output = RunStatus.FAILED, None
         try:
             async with asyncio.timeout(self._policy.timeout_seconds):
                 probe = await work
             if probe.pending:
-                return await self._interrupt(run, probe, usage)
+                await self._interrupt(run, probe, usage)
+                return ""
+            if probe.next and self._policy.step_by_step:
+                return await self._release(run, probe, usage)
             status, output = RunStatus.SUCCEEDED, probe.output
         except TimeoutError:
             reason = {"code": "timeout", "message": "the run took too long"}
@@ -362,7 +405,7 @@ class RunService:
                 await self._actions.drain(run.id)
                 raise
             if guard.result() == "lost":
-                return
+                return ""
             status = RunStatus.CANCELLED
         except AgentburstError as e:
             reason = {"code": e.code, "message": e.message}
@@ -377,6 +420,20 @@ class RunService:
         finally:
             keeper.cancel()
         await self._finish(run, status, output, reason, usage, time.monotonic() - started)
+        return ""
+
+    async def _release(self, run: Run, probe: RunProbe, usage: dict[str, int]) -> str:
+        """Give the run back after a step. Whoever claims it next goes on from the checkpoint."""
+        async with self._uow() as uow:
+            updated = await uow.runs.cas(
+                run.id, {"status": RunStatus.RUNNING, "lease_owner": run.lease_owner, "cancel_requested": False},
+                status=RunStatus.QUEUED, usage=usage, sources=run.sources, attempt=0, lease_owner=None, lease_until=self._lease(),
+            )  # fmt: skip
+            await uow.commit()
+        if updated:
+            return probe.next
+        await self._finish(run, RunStatus.CANCELLED, None, None, usage, None)
+        return ""
 
     async def _keep_lease(self, run: Run) -> None:
         """Hold the run while a call that cannot be cancelled comes to its end."""
@@ -395,6 +452,7 @@ class RunService:
         async with self._uow() as uow:
             version = await uow.agent_versions.find(limit=1, agent_id=run.agent_id, version=run.agent_version)
             thread = await uow.threads.get(run.thread_id)
+            no_memory = await uow.memory_off.get(run.user_id)
             decided = await uow.approvals.find(
                 run_id=run.id,
                 status=[ApprovalStatus.APPROVED, ApprovalStatus.REJECTED, ApprovalStatus.CONSUMED],
@@ -403,6 +461,8 @@ class RunService:
         config = version[0].config
         if run.system_prompt:
             config = {**config, "system_prompt": run.system_prompt}
+        if no_memory:
+            config = without_memory(config)
 
         async def expose() -> None:
             async with self._uow() as uow:
@@ -422,10 +482,14 @@ class RunService:
             config.get("approvals", {}),
             tuple(run.groups),
             Exposure(bool(thread and thread.exposed), expose),
+            run.lease_owner,
         )
-        await self._emit(run.id, "run.started", {"attempt": run.attempt, "thread_id": run.thread_id})
         # The checkpoint, not the job, says what to do next. That makes a repeated or recovered job safe.
         probe = await self._runtime.probe(run, config)
+        if not (
+            self._policy.step_by_step and probe.started and not probe.pending and run.attempt == 1
+        ):  # not for every step
+            await self._emit(run.id, "run.started", {"attempt": run.attempt, "thread_id": run.thread_id})
         if probe.finished:
             return probe
         if not probe.started:
@@ -433,7 +497,9 @@ class RunService:
         decisions = self._decisions(probe, decided) if probe.pending else None
         if probe.pending and decisions is None:
             return probe
-        async for event in self._runtime.execute(run, config, ctx, decisions, resume=probe.started):
+        async for event in self._runtime.execute(
+            run, config, ctx, decisions, resume=probe.started, one_step=self._policy.step_by_step
+        ):
             if event.type == "usage":
                 for k, v in event.data.items():
                     usage[k] = usage.get(k, 0) + v
@@ -469,19 +535,19 @@ class RunService:
             if approval.status == ApprovalStatus.REJECTED:
                 why = (
                     "did not want to answer"
-                    if action.tool == ASK_USER
+                    if "answer" in approval.allowed_decisions
                     else "rejected this operation. Do not retry it"
                 )
                 answer = {"type": "reject", "message": approval.message or f"The user {why}."}
-            elif action.tool == ASK_USER:
+            elif "answer" in approval.allowed_decisions:
                 answer = {"type": "answer", "message": approval.message or ""}
             else:
                 answer = {"type": "approve"}
             out.setdefault(action.interrupt_id, []).append(answer)
         return out
 
-    async def _guard(self, run: Run, work: asyncio.Task[Any]) -> str:
-        """Extend the lease and watch for cancellation. Returns why it stopped the work."""
+    async def _guard(self, run: Run, work: asyncio.Task[Any], usage: dict[str, int]) -> str:
+        """Extend the lease, note what was used so far and watch for cancellation. Returns why it stopped the work."""
         extended = time.monotonic()
         while True:
             await asyncio.sleep(self._policy.poll_seconds)
@@ -491,6 +557,7 @@ class RunService:
                         run.id,
                         {"status": RunStatus.RUNNING, "lease_owner": run.lease_owner},
                         lease_until=self._lease(),
+                        usage=dict(usage),
                     )
                     await uow.commit()
                 extended = time.monotonic()

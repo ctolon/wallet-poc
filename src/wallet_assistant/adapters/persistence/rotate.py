@@ -6,6 +6,7 @@ It can be stopped and started again: what has the current key already is left al
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,10 @@ async def rotate(
     for table in metadata.sorted_tables:
         for column in (c for c in table.c if c.info.get("encrypted")):
             yield f"{table.name}.{column.name}", await _column(engine, cipher, table, column)
+        for column in (
+            c for c in table.c if c.info.get("sealed")
+        ):  # JSON, or one encrypted text in its place
+            yield f"{table.name}.{column.name}", await _column(engine, cipher, table, column, quoted=True)
     root, apart = Path(s.persistence.path), dict[str, str]()
     if is_sqlite(url := s.database.url.get_secret_value()):  # there the steps have a file of their own
         apart["the second file"] = beside(url)
@@ -53,11 +58,18 @@ async def rotate(
         yield "steps of conversations", await asyncio.to_thread(_files, root / "checkpoints", _step(cipher))
 
 
-async def _column(engine: AsyncEngine, cipher: Cipher, table: sa.Table, column: sa.Column[Any]) -> int:
+async def _column(
+    engine: AsyncEngine, cipher: Cipher, table: sa.Table, column: sa.Column[Any], quoted: bool = False
+) -> int:
     done, last, id_ = 0, None, table.c.id
-    old = sa.and_(column.is_not(None), column.not_like(f"e:{cipher.name}:%"))
+    stored: Any = sa.cast(column, sa.Text) if quoted else column
+    old = (
+        sa.and_(stored.like('"e:%'), stored.not_like(f'"e:{cipher.name}:%'))
+        if quoted
+        else sa.and_(column.is_not(None), column.not_like(f"e:{cipher.name}:%"))
+    )
     while True:
-        query = sa.select(id_, column).where(old).order_by(id_).limit(BATCH)
+        query = sa.select(id_, stored).where(old).order_by(id_).limit(BATCH)
         async with engine.connect() as c:
             rows = (await c.execute(query if last is None else query.where(id_ > last))).all()
         if not rows:
@@ -67,8 +79,10 @@ async def _column(engine: AsyncEngine, cipher: Cipher, table: sa.Table, column: 
                 # Only if nobody has written it in the meantime; what is written now has the new key anyway.
                 change = (
                     sa.update(table)
-                    .where(id_ == id, column == value)
-                    .values({column.name: cipher.encrypt(cipher.decrypt(value))})
+                    .where(id_ == id, stored == value)
+                    .values(
+                        {column.name: cipher.encrypt(cipher.decrypt(json.loads(value) if quoted else value))}
+                    )
                 )
                 done += (await c.execute(change)).rowcount
         last = rows[-1][0]

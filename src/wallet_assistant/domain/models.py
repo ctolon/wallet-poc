@@ -168,6 +168,7 @@ class Run:
         default=None, repr=False
     )  # in place of the agent's own, for this answer
     groups: list[str] = field(default_factory=list)  # of the user when the run was started
+    token_limit: int | None = None  # set aside for it, see `quota.tokens_per_run`
     cancel_requested: bool = False
     attempt: int = 0
     lease_owner: str | None = None
@@ -179,6 +180,7 @@ class Run:
 
 
 ASK_USER = "ask_user"  # the tool with which an agent asks the user a question
+CLIENT = "client"  # where a tool is from that the client runs
 
 
 class ApprovalStatus(StrEnum):
@@ -256,6 +258,7 @@ class AuditLog:
     resource: str
     detail: dict[str, Any]
     seq: int = 0
+    chain: int = 0
     prev_hash: str = ""
     hash: str = ""
     id: str = field(default_factory=new_id)
@@ -270,15 +273,34 @@ class AuditLog:
             self.action,
             self.resource,
             self.detail,
+            *([self.chain] if self.chain else []),  # entries from before there were several keep their hash
         ]
         return hashlib.sha256((self.prev_hash + json.dumps(body, sort_keys=True)).encode()).hexdigest()
+
+
+@dataclass
+class AuditCopied:
+    """How much of a chain has a copy elsewhere. The id is the number of the chain."""
+
+    id: str
+    seq: int
+    created_at: datetime = field(default_factory=now)
 
 
 @dataclass
 class Memory:
     user_id: str
     text: str
+    kind: str = "fact"  # or episode, procedure
     id: str = field(default_factory=new_id)
+    created_at: datetime = field(default_factory=now)
+
+
+@dataclass
+class MemoryOff:
+    """A user who wants no memory. The id is that of the user."""
+
+    id: str
     created_at: datetime = field(default_factory=now)
 
 
@@ -337,7 +359,10 @@ class Schedule:
     enabled: bool = True
     last_run_id: str | None = None
     last_error: str | None = None
-    groups: list[str] = field(default_factory=list)  # of the user when it was made; nobody can be asked later
+    groups: list[str] = field(
+        default_factory=list
+    )  # of the user when it was made or confirmed; nobody can be asked later
+    confirmed_at: datetime = field(default_factory=now)  # by the user, who made it or switched it on again
     id: str = field(default_factory=new_id)
     created_at: datetime = field(default_factory=now)
 

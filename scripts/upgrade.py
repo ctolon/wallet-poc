@@ -22,8 +22,12 @@ COMMIT = "^{commit}"  # a tag stands for its commit
 NOBODY = {f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER") for what, value in (("NAME", "template"), ("EMAIL", "template@localhost"))}
 
 
+def tried(*args: str, cwd: Path = ROOT, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], cwd=cwd, env={**os.environ, **(env or {})}, capture_output=True, text=True, check=False)
+
+
 def git(*args: str, cwd: Path = ROOT, env: dict[str, str] | None = None, check: bool = True) -> str:
-    done = subprocess.run(["git", *args], cwd=cwd, env={**os.environ, **(env or {})}, capture_output=True, text=True)
+    done = tried(*args, cwd=cwd, env=env)
     if check and done.returncode:
         sys.exit(f"git {args[0]} failed: {done.stderr.strip() or done.stdout.strip()}")
     return done.stdout.strip()
@@ -94,11 +98,21 @@ def main() -> None:
         base = commit_of(before, work / "index-old")
         new = commit_of(render(template, end, {**old, **given}, work / "new"), work / "index-new", base)
 
+    # Git asks before it replaces a file that it does not know, but not when .gitignore names the file.
+    added = git("diff", "--name-only", "--diff-filter=A", base, new).splitlines()
+    if lost := [x for x in added if (ROOT / x).exists() and not git("ls-files", x)]:
+        sys.exit("nothing was changed: the template has new files where you have files that git does not know:\n  " + "\n  ".join(lost))
+
     branch = f"template-{end[:10]}" + "".join(f"-{k}" for k in sorted(given))
     git("switch", "-q", "-c", branch)
     # The new state has the old one as its parent, so picking it is a three-way merge with this project.
-    git("-c", "merge.conflictStyle=zdiff3", "cherry-pick", "--no-commit", "--allow-empty", "--keep-redundant-commits", new, check=False)
+    picked = tried("-c", "merge.conflictStyle=zdiff3", "cherry-pick", "--no-commit", "--allow-empty", "--keep-redundant-commits", new)
     conflicts = git("diff", "--name-only", "--diff-filter=U").splitlines()
+    if picked.returncode and not conflicts:  # nothing was merged, so there is nothing to commit
+        git("reset", "-q", "--hard")
+        git("switch", "-q", "-")
+        git("branch", "-q", "-D", branch)
+        sys.exit(f"git could not apply the changes, and nothing was changed: {picked.stderr.strip()}")
     if not (ROOT / "pyproject.toml").read_text(encoding="utf-8").count("<<<<<<<") and shutil.which("uv") and git("ls-files", "uv.lock"):
         if subprocess.run(["uv", "lock", "-q"], cwd=ROOT).returncode == 0:
             git("add", "uv.lock")

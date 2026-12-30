@@ -170,15 +170,21 @@ agents:
     sandbox: false
 
 #   Also under agents, what all agents share, see docs/harness.md:
+#   memory_kinds: [episode, procedure] # the tools save_episode and save_procedure, see docs/memory.md
+#   users_switch_memory: true # PUT /v1/memories/settings
+#   max_parallel_delegations: 4 # subagents of one answer that work at the same time
 #   variables: { company: Example Ltd } # for prompts such as {{ company }}
 #   snippets: { tone: Answer briefly. } # for {% include "tone" %}
 #   forward_headers: [x-tenant-id] # headers of the client that your own tools may read
+# names: { url: "http://presidio-analyzer:3000", entities: [PERSON, LOCATION] } # masked like e-mail addresses, see docs/how-to/mask-names.md
 # guardrails:
 #   blocked_output: ["(?i)internal use only"]
 #   redact: [{ pattern: "ACC-[0-9]+", replacement: "[account]", places: [tools, output] }]
 #   checks: [internal_links] # your own, from src/wallet_assistant/agent_runtime/guards/own
 #   models: # models that judge, see docs/harness.md
 #     injection: { type: classifier, url: "http://injection-guard:80/predict", labels: { INJECTION: 0.8 }, external: false, places: [input, tools] }
+#     safety: { type: safety, model: llama-guard, places: [input, output], action: flag } # and in llm.models: llama-guard: { provider: vllm, base_url: "http://guard:8000/v1", model: meta-llama/Llama-Guard-4-12B, max_tokens: 100 }
+#     house: { type: classifier, api: litellm, url: "http://litellm:4000/guardrails/apply_guardrail", model: house, api_key: "file:/run/secrets/litellm_key", external: false }
 #   output: stream # whole: send nothing before the complete answer has passed
 # skills:
 #   sources: [{ type: github, repository: example/skills, token: env:SKILLS_TOKEN }] # besides src/wallet_assistant/skills
@@ -187,8 +193,10 @@ web_search:
   url: http://searxng:8080
   # allowed_hosts: [example.com] # the only pages the agent may open
 
-# quota: { tokens_per_day: 200000 } # per user
-# retention: { conversation_days: 90 }
+# quota: { tokens_per_day: 200000, tokens_per_run: 20000 } # per user; the second makes the first hold for runs at the same time
+# client_tools: { locate: { description: Where the user is now, parameters: { type: object, properties: {} } } } # tools that your client runs, see docs/tools.md
+# audit: { chains: 16 } # more changes at the same time, see docs/operations.md
+# retention: { conversation_days: 90, note_days: { episode: 90 }, memory_file_days: 365 }
 
 sandbox:
   provider: docker

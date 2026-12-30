@@ -28,11 +28,31 @@ def limited(script: str, seconds: int) -> list[str]:
     return ["timeout", "-s", "KILL", str(seconds), "sh", "-c", script]
 
 
+# Both outputs stay apart, the exit code is that of the script, and a script that writes on is not ended by it.
+CAPPED = (
+    'exec 5>&1; code=$( ( ( (sh -c "$1" 3>&- 4>&- 5>&-; echo $? >&4) 2>&3 | (head -c MOST >&5; cat >/dev/null) ) '
+    "3>&1 4>&6 5>&5 | (head -c MOST >&2; cat >/dev/null) ) 6>&1); exit $code"
+).replace("MOST", str(MOST))
+
+
+def capped(script: str) -> str:
+    """The same script, but the machine itself drops what comes after `MOST`. For providers that collect all output first."""
+    return shlex.join(["sh", "-c", CAPPED, "sh", script])
+
+
 class Kept(bytearray):
     """The beginning of an output that may never end. What comes after `MOST` is read and dropped."""
 
     def take(self, piece: bytes | None) -> None:
         self.extend((piece or b"")[: max(0, MOST - len(self))])
+
+
+class Capped:
+    """Before a machine of the harness that has no limit of its own."""
+
+    async def run(self, command: Any, *, shell: bool = False, **options: Any) -> CommandResult:
+        script = command if shell else shlex.join(command)
+        return await super().run(capped(script), shell=True, **options)  # type: ignore[misc]  # noqa: S604
 
 
 class ShellMachine(WorkspaceBackend, SupportsCommands):

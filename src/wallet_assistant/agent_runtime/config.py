@@ -77,7 +77,16 @@ class AgentConfig(BaseModel):
         default=False, description="Adds a copy of the agent for long side tasks, with a context of its own"
     )
     max_delegations: int = Field(default=10, ge=1, le=100, description="Tasks for subagents in one run")
-
+    max_parallel_delegations: int | None = Field(
+        default=None,
+        ge=1,
+        le=100,
+        description="How many of them work at the same time; agents.max_parallel_delegations when empty",
+    )
+    delegation_scripts: bool = Field(
+        default=False,
+        description="The agent may also write a script that starts many subagents and combines what they find. Only with subagents that read and never ask the user",
+    )
     # --- planning, files, skills, code ---
     planning: bool = Field(default=False, description="Lets the agent keep a to-do list for the conversation")
     files: Literal["none", "scratch", "persistent"] = Field(
@@ -166,6 +175,13 @@ class AgentConfig(BaseModel):
             "python" in self.code_interpreter and set(self.code_tools) <= set(self.tools)
         ):
             raise ValueError("code_tools needs python in code_interpreter, and tools that the agent has")
+        if self.delegation_scripts:
+            if "python" not in self.code_interpreter or not (self.subagents or self.general_purpose_subagent):
+                raise ValueError("delegation_scripts needs subagents, and python in code_interpreter")
+            if self.files != "none" or self.sandbox:
+                raise ValueError(
+                    "delegation_scripts needs files: none and sandbox: false; many subagents at once would overwrite each other's work"
+                )
         if self.thinking and self.temperature is not None:
             raise ValueError("models that think do not accept a temperature; set only one of the two")
         if self.response_schema is not None and not self.response_schema.get("title"):

@@ -82,9 +82,39 @@ cp -r integrations/ask-agent ~/.agents/skills/            # Codex, OpenCode, Pi
 export AGENTBURST_URL=http://localhost:8000 AGENTBURST_USER=$USER
 ```
 
+## With OpenAI's library
+
+`/v1/responses` keeps the conversation on the server, and can ask the user for approval. `/v1/chat/completions` is for programs that send the whole conversation every time.
+
+```python
+from openai import OpenAI
+
+ai = OpenAI(base_url="http://localhost:8000/v1", api_key="...", default_headers={"X-User-Id": "ada"})
+first = ai.responses.create(model="assistant", input="Tell Grace that I am late")
+
+for item in first.output:
+    if item.type == "mcp_approval_request":  # show item.name and item.arguments to the user
+        reply = [{"type": "mcp_approval_response", "approval_request_id": item.id, "approve": True}]
+        print(ai.responses.create(model="assistant", input=reply, previous_response_id=first.id).output_text)
+```
+
+| In the API of OpenAI | Here |
+|---|---|
+| response, `resp_…` | A run |
+| `conversation`, `previous_response_id` | A thread. Only its last response can be continued |
+| `store: false` | A one-off conversation: nothing is kept, and tools that need approval are left out |
+| `background: true` | The worker does it; ask for it with `GET /v1/responses/{id}`, stop it with `/cancel` |
+| `instructions` | Only at the start of a conversation, with the authority of the user, because the prompt belongs to the agent |
+| `mcp_approval_request` in the output | An operation that waits for the user |
+| `function_call` in the output | A question of the agent (`ask_user`), or [a tool that your client runs](tools.md#tools-that-your-client-runs). Answer with `function_call_output` |
+| `tools` | Only the names of such tools; all others belong to the agent |
+| `text.format` | Not supported; give the agent a `response_schema` |
+
+When several calls wait, answer all of them in one request. The answer goes on in the same response, so it has the same id.
+
 ## As a model
 
-`/v1/chat/completions` takes the slug of an agent as `model`. Coding programs send their own tools with every request; set `api.ignore_client_tools: true` to drop these, otherwise the request is refused. The agent then answers with **its** tools and cannot edit your files, so this is for conversations, not for coding.
+`/v1/chat/completions` and `/v1/responses` take the slug of an agent as `model`. Coding programs send their own tools with every request; set `api.ignore_client_tools: true` to drop these, otherwise the request is refused. The agent then answers with **its** tools and cannot edit your files, so this is for conversations, not for coding.
 
 **OpenCode**, in `opencode.json`:
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ import pytest
 from tests.conftest import EMAIL, KEY, Client, running
 from tests.integration.test_api import make_agent
 from wallet_assistant import cli
+from wallet_assistant.domain.models import new_id
 
 NEW = base64.b64encode(b"n" * 32).decode()
 
@@ -74,3 +76,69 @@ async def test_the_key_can_be_changed(
         )
         assert r.json()["status"] == "succeeded", r.text
     await rotated(using(KEY, NEW))  # the other tests of this process use the same database
+
+
+async def test_passages_can_be_encrypted(make_settings: Any, user: str) -> None:
+    import sqlalchemy as sa
+
+    text = "The transfer fee is 8 euros."
+    async with running(
+        make_settings(knowledge={"search": "vector", "encrypt_passages": True}, vector={"backend": "memory"})
+    ) as api:
+        refused = await api.http.post(
+            "/v1/knowledge-bases", headers=api.admin, json={"name": "k", "search": {"search": "words"}}
+        )
+        assert refused.status_code == 422 and "encrypt_passages" in refused.text
+        kb = (await api.http.post("/v1/knowledge-bases", headers=api.admin, json={"name": "k"})).json()["id"]
+        f = (
+            await api.http.post("/v1/files", headers=api.admin, files={"file": ("fees.md", text.encode())})
+        ).json()
+        d = (
+            await api.http.post(
+                f"/v1/knowledge-bases/{kb}/documents", headers=api.admin, json={"file_id": f["id"]}
+            )
+        ).json()
+        async with asyncio.timeout(10):
+            while (
+                await api.http.get(f"/v1/knowledge-bases/{kb}/documents/{d['id']}", headers=api.admin)
+            ).json()["status"] != "ready":
+                await asyncio.sleep(0.05)
+        vectors = api.c.knowledge._vectors
+        any_vector = [0.1] * api.c.knowledge._embedder.dimensions
+        [stored] = await vectors._inner.search([kb], any_vector, 5)
+        assert stored.text.startswith("e:") and stored.source.startswith("e:")
+        assert [(h.text, h.source) for h in await vectors.search([kb], any_vector, 5)] == [(text, "fees.md")]
+
+        config = {"system_prompt": "x", "tools": ["search_knowledge"], "knowledge_base_ids": [kb]}
+        slug = f"kb-{new_id()}"
+        await api.http.post(
+            "/v1/agents", headers=api.admin, json={"slug": slug, "name": "kb", "config": config}
+        )
+        run = await api.ask(api.as_(user), "What is the transfer fee?", slug)
+        assert run["sources"][0]["text"] == text
+        async with api.c.engine.connect() as c:
+            kept = (
+                await c.execute(
+                    sa.text("SELECT CAST(sources AS TEXT) FROM runs WHERE id = :id"), {"id": run["id"]}
+                )
+            ).scalar_one()
+        assert "euros" not in kept and kept.startswith('"e:')
+
+        from tests.conftest import KEY
+        from wallet_assistant.adapters.persistence.crypto import Cipher
+        from wallet_assistant.adapters.persistence.rotate import _column
+        from wallet_assistant.adapters.persistence.tables import runs
+
+        new = Cipher("bm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm5ubm4=", [KEY])
+        async with api.c.engine.connect() as c:
+            before = (
+                await c.execute(
+                    sa.select(runs.c.id, runs.c.sources).where(sa.cast(runs.c.sources, sa.Text).like('"e:%'))
+                )
+            ).all()
+        assert await _column(api.c.engine, new, runs, runs.c.sources, quoted=True) >= 1
+        async with api.c.engine.begin() as c:
+            changed = (await c.execute(sa.select(runs.c.sources).where(runs.c.id == run["id"]))).scalar_one()
+            assert changed.startswith(f"e:{new.name}:") and new.decrypt(changed)[0]["text"] == text
+            for id, value in before:  # the other tests have the first key
+                await c.execute(sa.update(runs).where(runs.c.id == id).values(sources=value))

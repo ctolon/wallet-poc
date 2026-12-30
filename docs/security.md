@@ -74,7 +74,7 @@ How to set them up: [how-to/add-a-sign-in.md](how-to/add-a-sign-in.md#groups).
 | Scripts of other websites | No CORS header unless you name the website | `api.cors_origins` |
 | Wrong `Host` header | Refused | `api.allowed_hosts` |
 | Large bodies | Counted while they arrive | `api.max_body_kb`, `storage.max_file_mb` |
-| Too many requests | Per user | `rate_limit`, `quota.tokens_per_day` |
+| Too many requests | Per user | `rate_limit`, `quota.tokens_per_day`, `quota.tokens_per_run` |
 | Guessed passwords | After 20 wrong ones for a name from one address: 429 for the rest of 15 minutes. Whoever is signed in goes on | `auth.basic.attempts` |
 | Framing, sniffing, downgrade | `X-Frame-Options`, `nosniff`, HSTS, `Content-Security-Policy`, `Referrer-Policy`, `no-store` | `api.security_headers` replaces or removes single ones |
 | Reading the API description | | `api.docs: false` |
@@ -190,10 +190,10 @@ The web application passes headers of the browser on when `WEB_FORWARD_HEADERS` 
 
 ## Data
 
-- Personal data is masked before an external model sees it: `features.pii_masking`, [harness.md](harness.md#the-model-wrapper).
+- Personal data is masked before an external model sees it: `features.pii_masking`, [harness.md](harness.md#the-model-wrapper). E-mail addresses, phone numbers, IBANs, cards and Turkish identity numbers by pattern; names and addresses with [Presidio](how-to/mask-names.md).
 - Images and recordings cannot be masked. Images reach an external model only with `images.unmasked`, and guardrails do not look into them: [images-and-speech.md](images-and-speech.md#which-models-get-images).
 - Conversations are encrypted in the database: [persistence.md](persistence.md#database).
-- Uploaded files are encrypted before they reach the disk or the bucket: `storage.encrypt`. Passages and vectors are not, because they are searched.
+- Uploaded files are encrypted before they reach the disk or the bucket: `storage.encrypt`. Passages are with [`knowledge.encrypt_passages`](how-to/encrypt-passages.md), at the price of the search by words. Vectors are not, because they are compared.
 - The key can be changed while the application runs: [how-to/change-the-encryption-key.md](how-to/change-the-encryption-key.md).
 - The keys can be locked by a KMS, so that a copy of the database and the settings opens nothing: [how-to/keep-keys-in-a-kms.md](how-to/keep-keys-in-a-kms.md).
 - Logs are JSON in production and hold ids, not conversations.

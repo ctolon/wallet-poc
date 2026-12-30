@@ -200,12 +200,19 @@ class KnowledgeService:
             await uow.files.delete(id=file_id)
             await uow.commit()
 
+    def _check_search(self, search: Mapping[str, Any]) -> None:
+        if self._settings().encrypt_passages and search.get("search", "vector") != "vector":
+            raise ValidationFailed(
+                "passages are encrypted here (knowledge.encrypt_passages), so only `search: vector` works"
+            )
+
     # --- knowledge bases ---
 
     async def create_kb(
         self, principal: Principal, name: str, description: str, allowed_groups: list[str] | None = None, chunks: dict[str, Any] | None = None,
         search: dict[str, Any] | None = None,
     ) -> KnowledgeBase:  # fmt: skip
+        self._check_search(search or {})
         async with self._uow() as uow:
             kb = await uow.knowledge_bases.add(
                 KnowledgeBase(name, description, allowed_groups or [], chunks or {}, search or {})
@@ -228,6 +235,7 @@ class KnowledgeService:
         return found
 
     async def patch_kb(self, principal: Principal, kb_id: str, **changes: Any) -> KnowledgeBase:
+        self._check_search(changes.get("search") or {})
         async with self._uow() as uow:
             found = await uow.knowledge_bases.cas(kb_id, {}, **changes)
             if not found:
@@ -587,6 +595,7 @@ class KnowledgeService:
                 raise ValidationFailed("the file no longer exists")
             pages = await self._reader.read(stored.filename, await self.storage.get(stored.storage_key))
             s = self._settings()
+            self._check_search(kb.search if kb else {})
             how = s.model_copy(update=kb.search if kb else {})
             chunks = s.chunks.model_copy(update=kb.chunks if kb else {})
             pieces = await asyncio.to_thread(

@@ -14,6 +14,7 @@ from wallet_assistant.api.schemas import (
     FeedbackOut,
     Listing,
     MemoryOut,
+    MemorySwitch,
     MessageOut,
     Page,
     Resume,
@@ -26,6 +27,7 @@ from wallet_assistant.api.schemas import (
 from wallet_assistant.api.views import check_streams, run_view, stream_run
 from wallet_assistant.application.images import KINDS
 from wallet_assistant.application.runs import approval_view
+from wallet_assistant.domain.errors import Forbidden
 from wallet_assistant.domain.models import ApprovalStatus, Principal, RunStatus, Scope, Thread
 
 router = APIRouter(prefix="/v1", route_class=IdempotentRoute)
@@ -212,9 +214,24 @@ async def erase_data(c: C, p: Chat) -> dict[str, Any]:
 async def list_memories(c: C, p: Chat) -> dict[str, Any]:
     return {
         "data": [
-            {"id": m.id, "text": m.text, "created_at": m.created_at} for m in await c.threads.memories(p)
+            {"id": m.id, "kind": m.kind, "text": m.text, "created_at": m.created_at}
+            for m in await c.threads.memories(p)
         ]
     }
+
+
+@memory_router.get("/memories/settings", response_model=MemorySwitch, tags=["memory"])
+async def memory_settings(c: C, p: Chat) -> dict[str, bool]:
+    return {"on": await c.threads.remembers(p)}
+
+
+@memory_router.put("/memories/settings", response_model=MemorySwitch, tags=["memory"])
+async def switch_memory(body: MemorySwitch, c: C, p: Chat) -> dict[str, bool]:
+    """Switch the memory of this user off or on, if `agents.users_switch_memory` allows it. What is saved stays until it is deleted."""
+    if not c.runtime.settings.agents.users_switch_memory:
+        raise Forbidden("users cannot switch their memory here")
+    await c.threads.switch_memory(p, body.on)
+    return {"on": body.on}
 
 
 @memory_router.delete("/memories", tags=["memory"])

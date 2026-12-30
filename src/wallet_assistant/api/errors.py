@@ -13,7 +13,7 @@ from starlette.exceptions import HTTPException
 from wallet_assistant.domain.errors import AgentburstError
 
 log = logging.getLogger(__name__)
-OPENAI_PATHS = ("/v1/chat/", "/v1/models")
+OPENAI_PATHS = ("/v1/chat/", "/v1/responses", "/v1/models")
 
 
 def problem(

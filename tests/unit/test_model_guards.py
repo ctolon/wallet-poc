@@ -29,7 +29,9 @@ from wallet_assistant.agent_runtime.guards.models import (
     Classifier,
     Decision,
     Safety,
+    as_it_is,
     judges,
+    masked,
 )
 from wallet_assistant.agent_runtime.model import current_vault
 from wallet_assistant.application.ports import RunContext
@@ -188,7 +190,7 @@ async def test_a_decision_does_not_listen_to_the_text() -> None:
             sent.append((instructions, messages))
             return Said(make(re.findall(r"<text-(\w+)>", instructions)[0]), 1, 1)
 
-        return Decision(ask, lambda user: POLICY, str)
+        return Decision(ask, lambda user: POLICY, as_it_is)
 
     good = answering(lambda i: json.dumps({"id": i, "verdict": "allow"}))
     fenced = answering(
@@ -218,7 +220,7 @@ async def test_a_safety_model() -> None:
             talks.append((instructions, messages))
             return Said(answer, 1, 1)
 
-        return Safety(ask, str)
+        return Safety(ask, as_it_is)
 
     assert not (await saying("\n\nsafe").judge("hi", INPUT)).blocked
     assert (await saying("unsafe\nS1,S9").judge("hi", About("output", "u", "a question"))).category == "S1,S9"
@@ -262,7 +264,7 @@ async def test_classifiers(
 
     s = ModelGuard(type="classifier", url="http://guard/x", api=api, labels=labels, model="m", api_key="k")  # type: ignore[arg-type]
     async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as http:
-        found = await Classifier(s, http, str).judge("hello", INPUT)
+        found = await Classifier(s, http, as_it_is).judge("hello", INPUT)
     assert (found.blocked, found.category) == (blocked, category)
     body = json.loads(seen[0].content)
     assert body == (
@@ -283,7 +285,119 @@ async def test_a_classifier_that_makes_no_sense_is_a_failure(reply: httpx.Respon
     s = ModelGuard(type="classifier", url="http://guard/x", labels={"INJECTION": 0.8})
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: reply)) as http:
         with pytest.raises((BrokenVerdict, httpx.HTTPStatusError)):
-            await Classifier(s, http, str).judge("hello", INPUT)
+            await Classifier(s, http, as_it_is).judge("hello", INPUT)
+
+
+def service(reply: Any, seen: list[Any], code: int = 200) -> httpx.AsyncClient:
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return httpx.Response(code, json=reply(seen[-1]) if callable(reply) else reply)
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(answer))
+
+
+GENERIC = {"type": "classifier", "url": "http://guard/beta/litellm_basic_guardrail_api", "api": "guardrail"}
+APPLY = {
+    "type": "classifier",
+    "url": "http://litellm/guardrails/apply_guardrail",
+    "api": "litellm",
+    "model": "house",
+}
+
+
+@pytest.mark.parametrize(
+    ("settings", "reply", "code", "blocked", "text"),
+    [
+        (GENERIC, {"action": "NONE"}, 200, False, None),
+        (GENERIC, {"action": "BLOCKED", "blocked_reason": "no", "category": "advice"}, 200, True, None),
+        (GENERIC, {"action": "GUARDRAIL_INTERVENED", "texts": ["h***o"]}, 200, False, "h***o"),
+        (APPLY, {"response_text": "hello"}, 200, False, None),
+        (APPLY, {"response_text": "h***o"}, 200, False, "h***o"),
+        (APPLY, {"error": {"message": "Violated policy", "code": "400"}}, 400, True, None),
+    ],
+)
+async def test_guardrails_of_litellm(
+    settings: dict[str, Any], reply: Any, code: int, blocked: bool, text: str | None
+) -> None:
+    seen = list[Any]()
+    async with service(reply, seen, code) as http:
+        found = await Classifier(ModelGuard(**settings, params={"language": "en"}), http, as_it_is).judge(
+            "hello", About("output", "u", "what?")
+        )
+    assert (found.blocked, found.text) == (blocked, text)
+    if settings is APPLY:
+        assert seen == [
+            {"guardrail_name": "house", "text": "hello", "input_type": "response", "language": "en"}
+        ]
+    else:
+        assert (
+            seen[0]["texts"] == ["hello"]
+            and seen[0]["input_type"] == "response"
+            and [m["role"] for m in seen[0]["structured_messages"]] == ["user", "assistant"]
+        )
+        assert seen[0]["additional_provider_specific_params"] == {"place": "output", "language": "en"}
+
+
+@pytest.mark.parametrize(
+    ("reply", "code"),
+    [
+        ({"action": "PERHAPS"}, 200),
+        ({"action": "GUARDRAIL_INTERVENED", "texts": ["a", "b"]}, 200),
+        ({}, 200),
+        ({}, 404),
+        ({}, 500),
+    ],
+)
+async def test_an_answer_outside_of_the_contract_is_a_failure(reply: Any, code: int) -> None:
+    for settings in (GENERIC, APPLY):
+        async with service(reply, [], code) as http:
+            with pytest.raises((BrokenVerdict, httpx.HTTPStatusError)):
+                await Classifier(ModelGuard(**settings), http, as_it_is).judge("hello", INPUT)
+
+
+async def test_a_guard_may_change_the_text() -> None:
+    def hide(body: Any) -> Any:
+        [text] = body["texts"]
+        return (
+            {"action": "GUARDRAIL_INTERVENED", "texts": [text.replace("Ada", "[name]")]}
+            if "Ada" in text
+            else {"action": "BLOCKED" if "bad" in text else "NONE"}
+        )
+
+    seen, text = list[Any](), "Ada and Bob. " * 200
+    async with service(hide, seen) as http:
+        judge = Classifier(ModelGuard(**GENERIC), http, as_it_is)
+        changing = {**GENERIC, "action": "change", "places": ["input", "output"], "max_chars": 500}
+        g = guard(judge, **changing)
+        assert (
+            await g.incoming(text) == text.replace("Ada", "[name]") and len(seen) > 4
+        )  # in pieces, put together again
+        with pytest.raises(Refused):
+            await g.incoming("bad")
+        stream = g.stream()
+        assert stream is not None
+        out = (
+            "".join([await stream.feed(text[i : i + 7]) for i in range(0, len(text), 7)])
+            + await stream.flush()
+        )
+        assert out == text.replace("Ada", "[name]")
+        with pytest.raises(Refused):  # who does not want changed texts gets none
+            await guard(judge, **GENERIC).incoming("Ada")
+        assert await guard(judge, **GENERIC, action="flag").incoming("Ada") == "Ada"
+
+
+async def test_what_was_masked_for_a_guard_comes_back() -> None:
+    token = current_vault.set(PiiVault())
+    try:
+        async with service(
+            lambda b: {"response_text": b["text"].replace("now", "later")}, seen := list[Any]()
+        ) as http:
+            found = await Classifier(ModelGuard(**APPLY), http, masked).judge(
+                "write to ada@example.com now", INPUT
+            )
+        assert "ada@" not in seen[0]["text"] and found.text == "write to ada@example.com later"
+    finally:
+        current_vault.reset(token)
 
 
 async def test_personal_data_stays_here() -> None:
@@ -306,14 +420,9 @@ async def test_personal_data_stays_here() -> None:
     try:
         async with httpx.AsyncClient() as http:
             made: dict[str, Any] = dict(judges(settings, http))
-        assert "ada@example.com" not in made["far"].mask(
-            "I am ada@example.com"
-        ) and "ada@example.com" not in made["asks"].mask("I am ada@example.com")
-        assert (
-            made["own"].mask("I am ada@example.com")
-            == made["asks_near"].mask("I am ada@example.com")
-            == "I am ada@example.com"
-        )
+        text = "I am ada@example.com"
+        assert "ada@" not in await made["far"].mask(text) and "ada@" not in await made["asks"].mask(text)
+        assert await made["own"].mask(text) == await made["asks_near"].mask(text) == text
         assert made["asks_near"].policy("u") == "Block nothing."
     finally:
         current_vault.reset(token)
@@ -326,6 +435,8 @@ async def test_personal_data_stays_here() -> None:
         {"type": "classifier", "labels": {"A": 1}},
         {"type": "classifier", "url": "http://x"},
         {"type": "classifier", "url": "http://x", "api": "vllm", "labels": {"SPAM": 1}},
+        {"type": "classifier", "url": "http://x", "api": "litellm"},
+        {"type": "decision", "model": "m", "action": "change"},
     ],
 )
 def test_incomplete_settings_are_refused(wrong: dict[str, Any]) -> None:

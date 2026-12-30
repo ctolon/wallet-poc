@@ -17,7 +17,9 @@ from tests.conftest import Client, postgres_only, running, sse
 from tests.integration.test_api import make_agent
 from tests.integration.test_runs import SEND, messenger, resume, sent
 from wallet_assistant.adapters.llm.fake import ScriptedChatModel
+from wallet_assistant.agent_runtime.parallel import current_slots, slot, slots
 from wallet_assistant.config.settings import Backoff
+from wallet_assistant.domain.models import new_id
 
 
 def tools_seen(question: str = "") -> set[str]:
@@ -413,3 +415,65 @@ async def test_sources_know_the_question(api: Client, user: str, monkeypatch: py
     agent = await make_agent(api, context=["office_hours"])
     await api.ask(api.as_(user), "where are the pens", agent["slug"])
     assert asked[0] == "where are the pens"
+
+
+READER = {"name": "file-reader", "description": "Reads", "system_prompt": "x", "tools": ["hello_world"]}
+
+
+@pytest.mark.parametrize(("most", "found"), [(3, True), (2, False)])
+async def test_a_script_starts_subagents(api: Client, user: str, most: int, found: bool) -> None:
+    team: Any = {
+        "subagents": [READER],
+        "code_interpreter": ["python"],
+        "delegation_scripts": True,
+        "max_delegations": most,
+    }
+    agent = await make_agent(api, **team, max_parallel_delegations=2)
+    code = "import asyncio\nr = await asyncio.gather(*[file_reader(task=x) for x in 'abc'])\n', '.join(r)"
+    run = await api.ask(api.as_(user), f"use run_workflow {json.dumps({'code': code})}", agent["slug"])
+    assert run["status"] == "succeeded"
+    if found:
+        assert "Echo: a, Echo: b, Echo: c" in run["output"]
+    else:  # also shows that what belongs to a run reaches subagents that code has started
+        assert ("limit" in run["output"] or "budget" in run["output"]) and "Echo: c" not in run["output"]
+
+
+async def test_a_script_gets_only_subagents_that_read(api: Client) -> None:
+    async def refused(**config: Any) -> str:
+        body = {
+            "slug": f"a-{new_id()}",
+            "name": "A",
+            "config": {
+                "system_prompt": "x",
+                "delegation_scripts": True,
+                "code_interpreter": ["python"],
+                **config,
+            },
+        }
+        r = await api.http.post("/v1/agents", headers=api.admin, json=body)
+        assert r.status_code == 422
+        return r.text
+
+    assert "send_message" in await refused(subagents=[{**READER, "tools": ["send_message"]}])
+    assert "save_memory" in await refused(tools=["save_memory"], general_purpose_subagent=True)
+    assert "needs subagents" in await refused()
+    assert "files: none" in await refused(subagents=[READER], files="scratch")
+
+
+async def test_subagents_take_turns() -> None:
+    working = most = 0
+
+    async def work() -> None:
+        nonlocal working, most
+        async with slot():
+            working += 1
+            most = max(most, working)
+            await asyncio.sleep(0.01)
+            working -= 1
+
+    current_slots.set(slots(2))
+    await asyncio.gather(*(work() for _ in range(5)))
+    assert most == 2
+    current_slots.set(slots(0))
+    await asyncio.gather(*(work() for _ in range(5)))
+    assert most == 5

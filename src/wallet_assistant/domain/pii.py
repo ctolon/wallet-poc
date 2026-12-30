@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Iterable
 
 
 def luhn_ok(digits: str) -> bool:
@@ -64,8 +65,8 @@ _DETECTORS: list[tuple[str, re.Pattern[str], Callable[[str], bool], Callable[[st
     ),
     ("TCKN", re.compile(r"(?<!\d)[1-9]\d{10}(?!\d)"), tckn_ok, str),
 ]
-_TOKEN = re.compile(r"<(?:EMAIL|IBAN|CARD|PHONE|TCKN)_\d+>")
-_MAX_TOKEN = 16
+_TOKEN = re.compile(r"<[A-Z][A-Z_]*_\d+>")
+_MAX_TOKEN = 40
 
 
 def _replace(text: str, make: Callable[[str, str, Callable[[str], str]], str]) -> str:
@@ -92,6 +93,10 @@ def redact(text: str) -> str:
     return _replace(text, lambda kind, raw, norm: f"[{kind}]")
 
 
+Find = Callable[[str], Awaitable[Iterable[tuple[str, str]]]]
+"""Kinds and values in a text that no pattern can tell, such as names."""
+
+
 class PiiVault:
     """Swaps personal data for tokens and back.
 
@@ -99,12 +104,29 @@ class PiiVault:
     later run rebuilds an equivalent mapping and no lookup table has to be stored.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, find: Find | None = None) -> None:
         self._by_value: dict[tuple[str, str], str] = {}
         self._by_token: dict[str, str] = {}
+        self._find, self._found, self._any = find, dict[str, str](), re.compile(r"(?!)")
+
+    async def learn(self, texts: Iterable[str]) -> None:
+        """Look for names in what is about to be masked. From then on they are masked wherever they appear."""
+        if not self._find:
+            return
+        known = len(self._found)
+        for found in await asyncio.gather(*(self._find(t) for t in dict.fromkeys(texts) if t.strip())):
+            self._found |= {value: kind for kind, value in found}
+        if len(self._found) > known:
+            self._any = re.compile(
+                r"(?<!\w)(?:"
+                + "|".join(re.escape(v) for v in sorted(self._found, key=len, reverse=True))
+                + r")(?!\w)"
+            )
 
     def mask(self, text: str) -> str:
-        return _replace(text, self._token)
+        return self._any.sub(
+            lambda m: self._token(self._found[m.group()], m.group(), str), _replace(text, self._token)
+        )
 
     def _token(self, kind: str, raw: str, norm: Callable[[str], str]) -> str:
         key = (kind, norm(raw))

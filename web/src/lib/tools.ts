@@ -24,6 +24,8 @@ const TOOLS: Record<string, Text> = {
   web_search: { step: "Searching the web" },
   fetch_page: { step: "Reading a page" },
   save_memory: { step: "Noting your preference" },
+  save_episode: { step: "Noting how this ended" },
+  save_procedure: { step: "Noting how you want this done" },
   forget_memory: { step: "Forgetting a note" },
   search_conversations: { step: "Searching your earlier conversations" },
   read_conversation: { step: "Reading an earlier conversation" },

@@ -51,6 +51,10 @@ class RateLimited(AgentburstError):
     status, code = 429, "rate_limited"
 
 
+class QuotaExceeded(RateLimited):
+    code = "quota_exceeded"
+
+
 class Unavailable(AgentburstError):
     status, code = 503, "unavailable"
 

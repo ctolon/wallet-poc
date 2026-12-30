@@ -735,6 +735,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/memories/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Memory Settings */
+        get: operations["memory_settings_v1_memories_settings_get"];
+        /**
+         * Switch Memory
+         * @description Switch the memory of this user off or on, if `agents.users_switch_memory` allows it. What is saved stays until it is deleted.
+         */
+        put: operations["switch_memory_v1_memories_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/memories/{memory_id}": {
         parameters: {
             query?: never;
@@ -1128,6 +1149,62 @@ export interface paths {
          *     then `wallet_assistant.status` is `interrupted` and the decision goes to `/v1/runs/{id}/resume`.
          */
         post: operations["chat_completions_v1_chat_completions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/responses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Response
+         * @description Stored unless `store` is false; go on with `previous_response_id` or `conversation`. A call that waits for the user comes
+         *     back as `mcp_approval_request`, a question or a tool of the client as `function_call`. Send the answers as `input`, with
+         *     `previous_response_id`: the same response then goes on.
+         */
+        post: operations["create_response_v1_responses_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/responses/{response_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Response */
+        get: operations["get_response_v1_responses__response_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/responses/{response_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel Response */
+        post: operations["cancel_response_v1_responses__response_id__cancel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1734,7 +1811,7 @@ export interface components {
             summary: string;
             /**
              * Allowed Decisions
-             * @description `answer` for a question of the agent (tool `ask_user`), with the text in `message`
+             * @description `answer` for a question of the agent (tool `ask_user`) and for a tool that the client runs, with the text or the result in `message`
              */
             allowed_decisions: ("approve" | "reject" | "answer")[];
             status: components["schemas"]["ApprovalStatus"];
@@ -2376,6 +2453,11 @@ export interface components {
         MemoryOut: {
             /** Id */
             id: string;
+            /**
+             * Kind
+             * @description fact, episode or procedure
+             */
+            kind: string;
             /** Text */
             text: string;
             /**
@@ -2383,6 +2465,14 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** MemorySwitch */
+        MemorySwitch: {
+            /**
+             * On
+             * @description false: agents neither read nor write notes, files under /memories/ and earlier conversations
+             */
+            on: boolean;
         };
         /** Message */
         Message: {
@@ -2567,6 +2657,53 @@ export interface components {
         Reindexed: {
             /** Documents */
             documents: number;
+        };
+        /**
+         * ResponseCreate
+         * @description The supported part of OpenAI's request. Unknown sampling options are accepted and ignored.
+         */
+        ResponseCreate: {
+            /** Model */
+            model: string;
+            /** Input */
+            input: string | {
+                [key: string]: unknown;
+            }[];
+            /** Instructions */
+            instructions?: string | null;
+            /** Previous Response Id */
+            previous_response_id?: string | null;
+            /** Conversation */
+            conversation?: string | {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Store
+             * @default true
+             */
+            store: boolean;
+            /**
+             * Background
+             * @default false
+             */
+            background: boolean;
+            /**
+             * Stream
+             * @default false
+             */
+            stream: boolean;
+            /** Tools */
+            tools?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Text */
+            text?: {
+                [key: string]: unknown;
+            } | null;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** Resume */
         Resume: {
@@ -2784,6 +2921,11 @@ export interface components {
             last_run_id: string | null;
             /** Last Error */
             last_error: string | null;
+            /**
+             * Confirmed At
+             * Format: date-time
+             */
+            confirmed_at: string;
             /**
              * Created At
              * Format: date-time
@@ -4802,6 +4944,59 @@ export interface operations {
             };
         };
     };
+    memory_settings_v1_memories_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemorySwitch"];
+                };
+            };
+        };
+    };
+    switch_memory_v1_memories_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemorySwitch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemorySwitch"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     forget_one_v1_memories__memory_id__delete: {
         parameters: {
             query?: never;
@@ -5698,6 +5893,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_response_v1_responses_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResponseCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_response_v1_responses__response_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                response_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_response_v1_responses__response_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                response_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

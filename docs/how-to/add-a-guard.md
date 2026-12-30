@@ -60,7 +60,9 @@ class Length:
         return Verdict(blocked=len(text) > 5000, category="length")
 ```
 
-Add its name to `type` of `ModelGuard` in `config/settings.py`, and a line to `judges()` in `agent_runtime/guards/models.py`. Only a check in `own/` can change a text; a judge allows or blocks.
+Add its name to `type` of `ModelGuard` in `config/settings.py`, and a line to `judges()` in `agent_runtime/guards/models.py`. A verdict with `text` offers another text; it counts with `action: change`.
+
+A service of its own, in any language, is often the better place: [connect-a-guardrail-service.md](connect-a-guardrail-service.md).
 
 ## Test it
 

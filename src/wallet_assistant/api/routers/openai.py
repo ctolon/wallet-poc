@@ -22,7 +22,7 @@ router = APIRouter(prefix="/v1", tags=["openai"], route_class=IdempotentRoute)
 Chat = Annotated[Principal, require(Scope.CHAT)]
 
 
-async def _message(m: ChatMessage, c: Any) -> dict[str, Any]:
+async def message(m: ChatMessage, c: Any) -> dict[str, Any]:
     texts, images = [], []
     for part in m.content if isinstance(m.content, list) else [{"type": "text", "text": m.content or ""}]:
         match part:
@@ -56,7 +56,7 @@ async def _messages(body: ChatCompletion, persistent: bool, lenient: bool, c: An
     chosen = body.messages[-1:] if persistent else body.messages
     if lenient:  # the prompt of a coding tool describes tools that are not there
         chosen = [m for m in chosen if m.role not in ("system", "developer")]
-    out = [await _message(m, c) for m in chosen]
+    out = [await message(m, c) for m in chosen]
     return [m for m in out if m["content"] or m.get("images")]
 
 
@@ -120,9 +120,9 @@ async def chat_completions(
             headers={"X-Should-Retry": "false"},  # OpenAI's clients would run it again on their own
         )
     pending = await c.runs.approvals(run.id) if run.status == RunStatus.INTERRUPTED else []
-    message = {"role": "assistant", "content": run.output or "", "refusal": None}
+    answer = {"role": "assistant", "content": run.output or "", "refusal": None}
     return {
-        **base, "object": "chat.completion", "choices": [{"index": 0, "message": message, "finish_reason": "stop", "logprobs": None}],
+        **base, "object": "chat.completion", "choices": [{"index": 0, "message": answer, "finish_reason": "stop", "logprobs": None}],
         "usage": _usage(run.usage), "wallet_assistant": {"run_id": run.id, "status": run.status, "approvals": [approval_view(a) for a in pending]},
     }  # fmt: skip
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Protocol
 
 from wallet_assistant.adapters.persistence.checkpoints import Checkpoint
@@ -41,4 +42,8 @@ class FileStore(Protocol):
     async def write(self, owner: str, path: str, data: bytes) -> None: ...
     async def delete(self, owner: str, path: str | None = None) -> int:
         """Remove one file or folder, or everything."""
+        ...
+
+    async def purge(self, before: datetime) -> int:
+        """Files of users that nobody has changed since."""
         ...

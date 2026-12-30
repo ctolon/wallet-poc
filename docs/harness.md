@@ -98,6 +98,7 @@ Each part is a capability. `Harness.capabilities()` returns ours, `runtime.py` a
 | `Planning` | `planning` | The to-do list, saved with the conversation |
 | your plugins | `plugins` | In the order of the list |
 | `SubAgents` | `subagents`, `general_purpose_subagent` | The tool `task` |
+| `DynamicWorkflow` | `delegation_scripts` | The tool `run_workflow`: a script that starts subagents |
 | `InputGuardrail`, `ToolGuardrail` | `features.guardrails` | Innermost: nothing else sees results with secrets in them |
 
 Notes, context sources and the memory file are not capabilities but instructions of the agent (`Harness.instructions`). Notes, the memory file and sources with `every_step` are read again at every step, so a change counts at once. Other sources are asked once in a run.
@@ -188,7 +189,7 @@ flowchart LR
 - It masks for models with `external: true`, which is the default for everything but `vllm`, `ollama` and `fake`.
 - The replacement is the same within a run, so the model can refer to `<EMAIL_1>`, and the tool gets the real address.
 - Once a piece has been streamed there is no fallback, because the user has already read it.
-- Names and postal addresses are not recognised.
+- Names and addresses are only recognised with [Presidio](how-to/mask-names.md), which is off by default.
 
 ## Context
 
@@ -373,7 +374,7 @@ Patterns find what you can write down. A model finds what is meant, and costs ti
 
 | `type` | Asks | Good for | Time |
 |---|---|---|---|
-| `classifier` | A service that gives labels a score, such as a detector of prompt injection | One question, asked every time | milliseconds |
+| `classifier` | A service that gives labels a score, such as a detector of prompt injection, or [a guardrail of LiteLLM](how-to/connect-a-guardrail-service.md) | One question, asked every time | milliseconds |
 | `safety` | A model trained for it that answers `safe` or `unsafe` with categories, such as Llama Guard | The usual kinds of harmful content | under a second |
 | `decision` | Any model of `llm.models`, with a `policy` in your words | Rules of your own, such as "no investment advice" | about a second |
 
@@ -416,6 +417,7 @@ guardrails:
 - **An answer waits for its guard.** The reader sees nothing that was not judged, so the text arrives in pieces of about `judge_chars` instead of words, each later by one verdict. `output: whole` asks once, about the whole answer.
 - **For some agents only:** `for_all: false`, and the name in `guards` of the agent. An agent can add guards, never leave one out.
 - **What the text says does not matter to a classifier.** A chat model can be talked to: `decision` marks the text with an id that its author cannot know, and an answer without that id counts as a failure. That makes attacks harder, not impossible.
+- **`action: change`** goes on with the text a service returns, such as one that takes out card numbers. These guards are asked one after the other and before the rest, so the others judge what is left. They do not see what came before in a streamed answer: something that is cut in two passes, so use `output: whole` when that matters.
 - Tokens of guards count for the run and the quota. Guards do not judge the questions put to other guards.
 
 How to run each of them: [adapters.md](adapters.md#guards).
@@ -439,6 +441,7 @@ How to run each of them: [adapters.md](adapters.md#guards).
 | `runs.max_input_chars` | settings | The request is refused |
 | `llm.models.<name>.timeout`, `max_retries`, `max_tokens` | settings | The next fallback model, or the run fails |
 | `quota.tokens_per_day` | settings | New runs of this user are refused with 429 |
+| `quota.tokens_per_run` | settings | The answer ends with the error `quota_exceeded` |
 | `rate_limit` | settings | 429 |
 
 ### What is tried again

@@ -1,0 +1,9 @@
+# Less is kept, and for a shorter time.
+agents:
+  users_switch_memory: true
+  refuse_in_notes: [secrets, personal_data, amounts]
+retention:
+  conversation_days: 90
+  note_days: { fact: 365, episode: 90, procedure: 180 }
+  memory_file_days: 180
+eventbus: { ttl_seconds: 900 } # a client that comes back later reads the finished answer instead

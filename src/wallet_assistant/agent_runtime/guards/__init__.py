@@ -88,10 +88,11 @@ class Verdict:
     reason: str = ""
     input_tokens: int = 0
     output_tokens: int = 0
+    text: str | None = None  # what the text should become, if it is not blocked
 
 
 class Judge(Protocol):
-    """Has an opinion on a text and changes nothing. Whatever it raises counts as a failure, see `when_it_fails`."""
+    """Has an opinion on a text. Whatever it raises counts as a failure, see `when_it_fails`."""
 
     async def judge(self, text: str, about: About) -> Verdict: ...
 
@@ -103,6 +104,15 @@ Count = Callable[[str, str, str], None]
 def parts(text: str, size: int) -> list[str]:
     """All of the text, none of it cut off."""
     return [text[i : i + size] for i in range(0, max(len(text) - OVERLAP, 1), size - OVERLAP)]
+
+
+def pieces(text: str, size: int) -> list[str]:
+    """For who may change them: they share nothing, and are cut between words."""
+    out = list[str]()
+    while len(text) > size:
+        cut = max(text.rfind(" ", size // 2, size), text.rfind("\n", size // 2, size)) + 1 or size
+        out, text = [*out, text[:cut]], text[cut:]
+    return [*out, text]
 
 
 def redact_secrets(text: str) -> str:
@@ -216,22 +226,24 @@ class RunGuard:
             if changed != text:
                 self._tell(place, c.name, "changed", "changed the text")
             text = changed
+        here = [(name, s, judge) for name, (s, judge) in self.judges.items() if place in s.places]
+        for name, s, judge in here:  # one after the other, each gets what the last one made of the text
+            if s.action == "change" and text.strip():
+                text = await self._ask(name, s, judge, place, text)
         if text.strip():
-            await self._ask_judges(place, before + text)
+            # The others all at once: together they take as long as the slowest.
+            asked = [
+                self._ask(name, s, judge, place, before + text)
+                for name, s, judge in here
+                if s.action != "change"
+            ]
+            for found in await asyncio.gather(*asked, return_exceptions=True):
+                if isinstance(found, BaseException):
+                    raise found
         return text
 
-    async def _ask_judges(self, place: Place, text: str) -> None:
-        """All at once: together they take as long as the slowest."""
-        asked = [
-            self._ask(name, s, judge, place, text)
-            for name, (s, judge) in self.judges.items()
-            if place in s.places
-        ]
-        for refused in await asyncio.gather(*asked):
-            if refused:
-                raise refused
-
-    async def _ask(self, name: str, s: ModelGuard, judge: Judge, place: Place, text: str) -> Refused | None:
+    async def _ask(self, name: str, s: ModelGuard, judge: Judge, place: Place, text: str) -> str:
+        """The text to go on with."""
         about, free, started = (
             About(place, self._run.user_id, self._question if place == "output" else ""),
             asyncio.Semaphore(AT_ONCE),
@@ -254,19 +266,22 @@ class RunGuard:
                 )
             return verdict
 
+        cut = pieces(text, s.max_chars) if s.action == "change" else parts(text, s.max_chars)
         try:
             async with asyncio.timeout(s.timeout):
-                verdicts = await asyncio.gather(*(one(p) for p in parts(text, s.max_chars)))
+                verdicts = await asyncio.gather(*(one(p) for p in cut))
         except Exception as e:
             log.warning("a guard failed", extra={"rule": name, "place": place, "reason": type(e).__name__})
-            refuses = s.when_it_fails == "refuse" and s.action == "refuse"
+            refuses = s.when_it_fails == "refuse" and s.action != "flag"
             self._tell(
                 place,
                 name,
                 "failed",
                 f"{'refused, because' if refuses else 'let through, although'} the check itself failed ({type(e).__name__})",
             )
-            return Refused(s.answer or None) if refuses else None
+            if refuses:
+                raise Refused(s.answer or None) from None
+            return text
         took = f"{time.monotonic() - started:.2f} s"
         bad = next(
             (
@@ -277,15 +292,26 @@ class RunGuard:
             ),
             None,
         )
+        changed = (
+            "".join(p if v.text is None else v.text for p, v in zip(cut, verdicts, strict=True))
+            if s.action == "change"
+            else text
+        )
+        if not bad and changed != text:
+            self._tell(place, name, "changed", f"changed the text, {took}")
+            return changed
+        bad = bad or (
+            next((v for v in verdicts if v.text is not None), None) if s.action != "change" else None
+        )
         if not bad:
             self._tell(place, name, "allowed", f"passed, {took}")
-            return None
+            return text
         why = ": ".join(x for x in (bad.category, bad.reason) if x)
         if s.action == "flag":
             self._tell(place, name, "flagged", f"flagged and let through, {took}. {why}")
-            return None
+            return text
         self._tell(place, name, "refused", f"refused, {took}. {why}")
-        return Refused(s.answer or None)
+        raise Refused(s.answer or None)
 
     async def incoming(self, text: str) -> str:
         """Asked again when a run goes on after a stop, so an answer counts for the whole run."""

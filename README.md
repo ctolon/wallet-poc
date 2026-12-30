@@ -121,11 +121,11 @@ adapters and agent_runtime implement the ports; bootstrap.py puts everything tog
 - **Images and speech.** Off by default: `features.images`, `features.speech`, [guide](docs/how-to/add-images-and-speech.md).
 - **From other programs.** Claude Code, Codex, OpenCode, Pi and LiteLLM: [docs/clients.md](docs/clients.md).
 - **Protection.** `guardrails` checks messages, tool results and answers, also while they are streamed, and removes keys from them. `quota.tokens_per_day` limits each user.
-- **OpenAI-compatible API.** `POST /v1/chat/completions`; `model` is the assistant's short name. Tools that need approval are only offered with `X-Thread-Id`.
+- **OpenAI-compatible API.** `POST /v1/responses`, which can also ask for approval, and `POST /v1/chat/completions`; `model` is the assistant's short name. Tools that need approval are only offered with `X-Thread-Id`.
 - **AG-UI.** `POST /v1/agents/{name}/agui`, for clients such as CopilotKit.
 - **A2A.** The card is at `/a2a/{name}/.well-known/agent-card.json`, the endpoint is `POST /a2a/{name}`. Set `a2a.public_url` when others reach it from outside.
 - **Schedules.** `POST /v1/schedules` asks a question regularly, by cron expression.
-- **Temporal.** Every job is a workflow: follow it at http://localhost:8233. When a worker dies, Temporal hands the job to another one, and the run continues from its checkpoint. Only ids reach Temporal, never the text of a conversation.
+- **Temporal.** Every job is a workflow: follow it at http://localhost:8233. When a worker dies, Temporal hands the job to another one, and the run continues from its checkpoint. Only ids and names of tools reach Temporal, never the text of a conversation. `queue.temporal_mode: steps` makes every step of an answer visible: [docs/temporal.md](docs/temporal.md).
 
 ## Before production
 

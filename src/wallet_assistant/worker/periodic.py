@@ -47,6 +47,10 @@ def periodic(c: Container) -> list[Periodic]:
             await uow.commit()
         await c.images.cleanup()
 
+    async def audit_copy() -> None:
+        if c.audit_sink:
+            await c.audit.copy(c.uow, c.audit_sink, c.settings.audit.copy_to.batch)
+
     async def index() -> None:
         try:
             if c.recall:
@@ -55,9 +59,16 @@ def periodic(c: Container) -> list[Periodic]:
             log.warning("finished answers could not be embedded: %s", type(e).__name__)
 
     async def retention() -> None:
-        days = c.settings.retention.conversation_days
+        s = c.runtime.settings.retention
+        days = s.conversation_days
         while days and await c.threads.purge(now() - timedelta(days=days)):
             pass
+        async with c.uow() as uow:
+            for kind, days in s.note_days.items():
+                await uow.memories.delete(kind=kind, created_at__lt=now() - timedelta(days=days))
+            await uow.commit()
+        if s.memory_file_days:
+            await c.runtime.purge_files(now() - timedelta(days=s.memory_file_days))
 
     return [
         Periodic("recovery", recovery, max(c.settings.runs.lease_seconds / 3, 1)),
@@ -72,6 +83,7 @@ def periodic(c: Container) -> list[Periodic]:
         *([Periodic("conversation_vectors", index, 15)] if c.recall else []),
         Periodic("retention", retention, 3600),
         Periodic("cleanup", cleanup, 3600),
+        *([Periodic("audit_copy", audit_copy, 10)] if c.audit_sink else []),
     ]
 
 

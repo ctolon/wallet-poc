@@ -2,6 +2,7 @@
 
 `AGENTBURST_CONFIG` names a YAML or JSON file with settings, `AGENTBURST_SECRETS` one with secrets. Both have the form of the
 `Settings` below. Environment variables (`A__B=...`) win over the secrets file, and that wins over the settings file.
+`AGENTBURST_PROFILES=strict,busy` adds the files of these names in profiles/, below all of them; a later one wins over an earlier one.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import os
 import random
 import re
 from functools import lru_cache
+from pathlib import Path
 from string import Formatter
 from typing import Any, Literal, Self, get_args
 from zoneinfo import ZoneInfo
@@ -37,7 +39,9 @@ class Features(BaseModel):
         default=True,
         description="The tools save_memory, forget_memory, search_conversations and read_conversation, and /v1/memories",
     )
-    openai_compat: bool = Field(default=True, description="/v1/chat/completions and /v1/models")
+    openai_compat: bool = Field(
+        default=True, description="/v1/responses, /v1/chat/completions and /v1/models"
+    )
     agui: bool = Field(default=True, description="/v1/agents/{id}/agui")
     a2a: bool = Field(default=True, description="/a2a, and the peers in `a2a.peers` as tools")
     mcp_server: bool = Field(default=True, description="/mcp: the agents as tools of other programs")
@@ -359,6 +363,10 @@ class ModelSettings(BaseModel):
     prompt_caching: bool = Field(
         default=True, description="anthropic only; other providers cache by themselves"
     )
+    keep_reasoning: bool = Field(
+        default=False,
+        description="Give the model its own thinking back after each tool call of the same answer, for models that go on from it. Never saved; costs input tokens",
+    )
     responses_api: bool | None = Field(
         default=None,
         description="Use the OpenAI Responses API, which new OpenAI models need for tools. Default: only for `openai`",
@@ -442,6 +450,10 @@ class QueueSettings(BaseModel):
     )
     api_key: SecretStr | None = Field(default=None, description="Temporal Cloud only")
     namespace: str = Field(default="default", description="temporal only")
+    temporal_mode: Literal["job", "steps"] = Field(
+        default="job",
+        description="temporal only. `job`: one activity executes a run. `steps`: every answer of the model and the tools it calls are activities of their own, see temporal.md",
+    )
     lost_after_seconds: int = Field(
         default=45, ge=15, description="temporal only: silence after which a worker counts as dead"
     )
@@ -704,6 +716,10 @@ class SearchSettings(BaseModel):
 
 
 class KnowledgeSettings(SearchSettings):
+    encrypt_passages: bool = Field(
+        default=False,
+        description="Passages are encrypted before they reach the vector store, and where an answer quotes them. Needs `search: vector`, because encrypted words cannot be searched. The vectors stay readable, and tell something about the text",
+    )
     language: str = Field(
         default="simple",
         description="For the search by words in PostgreSQL: `simple` takes words as they are, `english`, `german`, `turkish`... also find other forms",
@@ -820,11 +836,32 @@ class AgentSettings(BaseModel):
     keep_tool_results: int = Field(
         default=3, ge=0, description="Newest tool results that clearing leaves alone"
     )
+    max_parallel_delegations: int = Field(
+        default=0,
+        ge=0,
+        description="Subagents of one answer that work at the same time, for agents that set no number of their own; the others wait. 0: no limit",
+    )
     code_seconds: int = Field(default=5, ge=1, description="Time limit of the code interpreter")
     forward_headers: list[str] = Field(
         default=[], description="Headers of the client that your own tools find in ctx.client_headers"
     )
     max_memories: int = Field(default=100, ge=1, description="Notes that `save_memory` keeps for each user")
+    memory_kinds: list[Literal["episode", "procedure"]] = Field(
+        default=[],
+        description="More kinds of notes: `episode` adds the tool save_episode, for what happened and how it ended. `procedure` adds save_procedure, for how this user wants a task done",
+    )
+    max_episodes: int = Field(
+        default=20,
+        ge=1,
+        description="Episodes of each user; the oldest makes room for a new one. All of them are in every request",
+    )
+    max_procedures: int = Field(
+        default=20, ge=1, description="Procedures of each user. All of them are in every request"
+    )
+    users_switch_memory: bool = Field(
+        default=False,
+        description="Users may switch their memory off and on with PUT /v1/memories/settings. Off: agents neither read nor write any of it",
+    )
     refuse_in_notes: list[Literal["secrets", "personal_data", "amounts"]] = Field(
         default=["secrets", "personal_data"],
         description="What `save_memory` refuses, whatever the model decides: passwords and keys, numbers and addresses that name a person, amounts of money",
@@ -857,6 +894,11 @@ class AgentSettings(BaseModel):
         description="With features.semantic_recall: how alike (cosine) an earlier answer has to be. The right value depends on the embedding model",
     )
     max_schedules: int = Field(default=20, ge=1, description="Schedules of each user")
+    schedule_days: int = Field(
+        default=0,
+        ge=0,
+        description="A schedule stops after this many days until its user switches it on again, which also takes over their present groups; 0 never stops one",
+    )
     seed: dict[str, Any] = Field(
         default={},
         description="Fields of the first agent that `wallet-assistant-admin seed` sets differently",
@@ -945,6 +987,22 @@ class HitlCommands(BaseModel):
     )
 
 
+class ClientTool(BaseModel):
+    """A tool that the program in front of this API runs, such as one that opens a map or reads the position of a phone."""
+
+    description: str = Field(min_length=1, max_length=1000, description="Tells the model when to use it")
+    parameters: dict[str, Any] = Field(
+        default={"type": "object", "properties": {}}, description="JSON Schema of the arguments"
+    )
+
+    @field_validator("parameters")
+    @classmethod
+    def _object(cls, schema: dict[str, Any]) -> dict[str, Any]:
+        if schema.get("type") != "object":
+            raise ValueError("parameters must be a JSON Schema with type: object")
+        return schema
+
+
 class HitlSettings(BaseModel):
     """Which calls wait for the user. The rule with the exact name decides, then the first fitting pattern, then `policy`."""
 
@@ -987,8 +1045,9 @@ class ModelGuard(BaseModel):
     places: list[Literal["input", "tools", "output"]] = Field(
         default=["input"], min_length=1, description="Where it looks"
     )
-    action: Literal["refuse", "flag"] = Field(
-        default="refuse", description="refuse the text, or only count and log it, to try a guard out"
+    action: Literal["refuse", "flag", "change"] = Field(
+        default="refuse",
+        description="refuse: what it blocks or wants to change is refused. flag: only count and log it, to try a guard out. change: go on with the text it returns, and refuse what it blocks; for the apis `guardrail` and `litellm`",
     )
     when_it_fails: Literal["refuse", "allow"] = Field(
         default="refuse", description="When it does not answer in time, or not in the expected form"
@@ -1008,9 +1067,13 @@ class ModelGuard(BaseModel):
         default=[], description="Categories that do not count, such as S6 of Llama Guard"
     )
     url: str = Field(default="", description="classifier: full address of the endpoint")
-    api: Literal["tei", "vllm", "moderations"] = Field(
+    api: Literal["tei", "vllm", "moderations", "guardrail", "litellm"] = Field(
         default="tei",
-        description="classifier: `/predict` of Text Embeddings Inference, `/classify` of vLLM, or `/moderations` as OpenAI has it",
+        description="classifier: `/predict` of Text Embeddings Inference, `/classify` of vLLM, `/moderations` as OpenAI has it, a service with the generic guardrail API of LiteLLM, or `/guardrails/apply_guardrail` of a LiteLLM proxy with `model` as the name of the guardrail",
+    )
+    params: dict[str, Any] = Field(
+        default={},
+        description="guardrail: sent as `additional_provider_specific_params`. litellm: more fields of the request, such as `language` or `entities`",
     )
     api_key: SecretStr | None = Field(default=None, description="classifier: sent as a bearer token")
     external: bool = Field(
@@ -1031,11 +1094,43 @@ class ModelGuard(BaseModel):
                 raise ValueError(f"type {self.type} needs model")
         elif not self.url:
             raise ValueError("type classifier needs url")
-        elif not self.labels and self.api != "moderations":
+        elif self.api == "litellm" and not self.model:
+            raise ValueError("api litellm needs model, the name of the guardrail in LiteLLM")
+        elif not self.labels and self.api in ("tei", "vllm"):
             raise ValueError(f"api {self.api} needs labels")
         elif self.api == "vllm" and not all(x.isdigit() for x in self.labels):
             raise ValueError("vLLM names only the likeliest class, so labels must be numbers of classes")
+        if self.action == "change" and (
+            self.type != "classifier" or self.api not in ("guardrail", "litellm")
+        ):
+            raise ValueError("action change needs an api that returns texts: guardrail or litellm")
         return self
+
+
+class NamesSettings(BaseModel):
+    """Finds names, addresses and more with an analyzer of Presidio, so that they are masked and put back like the rest. Off without `url`."""
+
+    url: str = Field(
+        default="", description="Address of presidio-analyzer, such as http://presidio-analyzer:3000"
+    )
+    language: str = Field(
+        default="en", description="Language of the texts. The analyzer needs a model for it"
+    )
+    entities: list[str] = Field(
+        default=["PERSON", "LOCATION"],
+        description="What it looks for, by the names of Presidio. Empty: everything it knows",
+    )
+    min_score: float = Field(default=0.5, ge=0, le=1, description="How sure it must be")
+    ignore: list[str] = Field(
+        default=[], description="Words that are never masked, such as the name of your company"
+    )
+    when_it_fails: Literal["refuse", "allow"] = Field(
+        default="refuse", description="refuse: no text goes to an external model without this check"
+    )
+    timeout: float = Field(default=10, gt=0, description="Seconds for one text")
+    max_chars: int = Field(
+        default=20_000, ge=1000, description="A longer text is looked at in parts that overlap"
+    )
 
 
 class GuardrailSettings(BaseModel):
@@ -1143,6 +1238,11 @@ class SpeechSettings(BaseModel):
 class QuotaSettings(BaseModel):
     tokens_per_day: int = Field(
         default=0, ge=0, description="Per user over the last 24 hours; 0 means no limit"
+    )
+    tokens_per_run: int = Field(
+        default=0,
+        ge=0,
+        description="Most tokens of one run, set aside when it starts, so that runs at the same time cannot pass the limit of the day together; 0 only looks at what was used before",
     )
 
 
@@ -1385,10 +1485,55 @@ class WorkerSettings(BaseModel):
     )
 
 
+class AuditCopySettings(BaseModel):
+    """Where a second copy of the audit trail goes, out of reach of whoever runs this database."""
+
+    backend: Literal["none", "s3", "postgres", "kafka"] = "none"
+    url: SecretStr | None = Field(
+        default=None,
+        description="postgres: the address of the other database. kafka: its servers, such as kafka:9092",
+    )
+    table: str = Field(
+        default="agentburst_audit",
+        pattern=r"^[A-Za-z_][A-Za-z0-9_.]*$",
+        description="postgres only; docs/operations.md has its definition",
+    )
+    topic: str = Field(default="wallet-assistant-audit", description="kafka only; it must exist")
+    bucket: str = Field(default="wallet-assistant-audit", description="s3 only; it must exist")
+    prefix: str = Field(default="audit", description="s3 only: the folder in the bucket")
+    retain_days: int = Field(
+        default=0,
+        ge=0,
+        description="s3 only: Object Lock in compliance mode, so that nobody can delete a copy for this long. 0 leaves it to the bucket",
+    )
+    endpoint_url: str | None = Field(default=None, description="s3 only: a server other than AWS")
+    region: str = Field(default="us-east-1", description="s3 only")
+    access_key: SecretStr | None = Field(default=None, description="s3 only; empty uses the usual AWS places")
+    secret_key: SecretStr | None = Field(default=None, description="s3 only")
+    batch: int = Field(default=500, ge=1, le=10_000, description="Most entries in one go")
+
+
+class AuditSettings(BaseModel):
+    chains: int = Field(
+        default=1,
+        ge=1,
+        le=256,
+        description="Entries of one chain are written one after the other. More chains let more changes happen at the same time; may be changed at any time",
+    )
+    copy_to: AuditCopySettings = AuditCopySettings()
+
+
 class RetentionSettings(BaseModel):
     """Automatic deletion. Empty means kept until somebody deletes it. The action ledger is never touched."""
 
     conversation_days: int | None = Field(default=None, ge=1, description="Days since the last message")
+    note_days: dict[Literal["fact", "episode", "procedure"], int] = Field(
+        default={},
+        description="Days since a note was written, for each kind: `{ episode: 90 }`. `fact` stands for the notes of `save_memory`",
+    )
+    memory_file_days: int | None = Field(
+        default=None, ge=1, description="Days since the last change of a file under /memories/"
+    )
 
 
 class RateLimitSettings(BaseModel):
@@ -1578,6 +1723,15 @@ class ServerSettings(BaseModel):
     )
 
 
+def _profile(name: str) -> Path:
+    folder = Path(__file__).with_name("profiles")
+    if name.strip() not in (known := sorted(x.stem for x in folder.glob("*.yaml"))):
+        raise RuntimeError(
+            f"AGENTBURST_PROFILES: there is no '{name.strip()}'; there are: {', '.join(known)}"
+        )
+    return folder / f"{name.strip()}.yaml"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_nested_delimiter="__", env_file=".env", extra="ignore")
 
@@ -1613,9 +1767,14 @@ class Settings(BaseSettings):
     gcp_secrets: GcpSecretsSettings = GcpSecretsSettings()
     agents: AgentSettings = AgentSettings()
     hitl: HitlSettings = HitlSettings()
+    client_tools: dict[str, ClientTool] = Field(
+        default={},
+        description="Tools that your own client runs, by name. The answer waits until the client sends the result",
+    )
     skills: SkillSettings = SkillSettings()
     images: ImageSettings = ImageSettings()
     speech: SpeechSettings = SpeechSettings()
+    names: NamesSettings = NamesSettings()
     guardrails: GuardrailSettings = GuardrailSettings()
     quota: QuotaSettings = QuotaSettings()
     sandbox: SandboxSettings = SandboxSettings()
@@ -1626,6 +1785,7 @@ class Settings(BaseSettings):
     runs: RunSettings = RunSettings()
     worker: WorkerSettings = WorkerSettings()
     retention: RetentionSettings = RetentionSettings()
+    audit: AuditSettings = AuditSettings()
     rate_limit: RateLimitSettings = RateLimitSettings()
     telemetry: TelemetrySettings = TelemetrySettings()
     webhooks: WebhookSettings = WebhookSettings()
@@ -1658,6 +1818,11 @@ class Settings(BaseSettings):
                     raise RuntimeError(f"{variable} names a file that does not exist: {path}")
                 source = JsonConfigSettingsSource if path.endswith(".json") else YamlConfigSettingsSource
                 sources.append(source(settings_cls, path))
+        sources += [
+            YamlConfigSettingsSource(settings_cls, _profile(name))
+            for name in reversed(os.environ.get("AGENTBURST_PROFILES", "").split(","))
+            if name.strip()
+        ]
         return tuple(sources)
 
     @model_validator(mode="after")
@@ -1679,6 +1844,12 @@ class Settings(BaseSettings):
         for name, guard in self.guardrails.models.items():
             if guard.type != "classifier" and guard.model not in self.llm.models:
                 raise ValueError(f"guardrails.models.{name}: llm.models has no '{guard.model}'")
+        if self.knowledge.encrypt_passages and self.knowledge.search != "vector":
+            raise ValueError(
+                "knowledge.encrypt_passages needs knowledge.search: vector, because encrypted words cannot be searched"
+            )
+        if self.names.url and not self.features.pii_masking:
+            raise ValueError("names.url needs features.pii_masking")
         if self.server.processes > 1 and "memory" in (self.queue.backend, self.eventbus.backend):
             raise ValueError("server.processes needs a queue and an event bus outside the process")
         if self.server.processes > 1 and self.features.live_config and self.live_config.backend == "memory":

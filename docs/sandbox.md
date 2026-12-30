@@ -95,7 +95,7 @@ All fields: [configuration.md](configuration.md#sandbox).
 
 ## Long outputs
 
-With `docker` and `pod` at most 64 MiB of the output of a command is kept. The libraries of other providers may collect all of it first, so there a command that writes gigabytes costs the worker as much memory. Give the worker a memory limit.
+At most 64 MiB of what a command writes reaches the worker, the same with every provider: what comes after is read and dropped, mostly inside of the machine. The model sees far less of it. With `keep: persistent` there is no limit for the disk with `docker`, because Docker has none for volumes; look at the size of the volumes, or use `pod`, whose volume has a fixed size.
 
 ## Headers of the client
 
@@ -117,8 +117,24 @@ With `e2b` the machines have addresses of their own below the domain in the envi
 
 `docker-compose.yml` gives the API and the worker `/var/run/docker.sock`. **Whoever controls one of these processes controls the host.** That is fine on a development machine. In production:
 
-- use a cloud provider, or a Docker daemon on a separate machine (`DOCKER_HOST` in `app.env`), and remove the socket from `docker-compose.yml`;
+- use a cloud provider, or [a Docker daemon of its own](#a-docker-daemon-of-its-own);
 - set `sandbox.runtime` to `runsc` (gVisor) or `kata-runtime`: ordinary containers share the kernel of the host.
+
+### A Docker daemon of its own
+
+On a second machine that holds nothing else, let Docker listen with TLS, and only on the inner network. [Docker's guide](https://docs.docker.com/engine/security/protect-access/) shows how to make the certificates. Then tell the application, in `app.env`:
+
+```sh
+DOCKER_HOST=tcp://sandbox.internal:2376
+DOCKER_TLS_VERIFY=1
+DOCKER_CERT_PATH=/etc/wallet_assistant/docker # ca.pem, cert.pem, key.pem of the client
+```
+
+In `docker-compose.yml` replace the line with `/var/run/docker.sock` by `./deploy/secrets/docker:/etc/wallet_assistant/docker:ro`, and remove `group_add`. The application copies files over this connection and mounts nothing from its own disk, so no other change is needed.
+
+- Whoever has the client's certificate controls that machine completely. That is why it must hold nothing else.
+- The containers of the sandbox leave from that machine when `sandbox.network` is on. Limit there what they reach.
+- Pull the image there before the first use, or the first user waits for it.
 
 ## OpenSandbox
 

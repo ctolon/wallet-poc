@@ -78,6 +78,8 @@ The files must be on a local disk that all processes of the machine see, such as
 | `tool_executions` | The action ledger. Has no foreign key, so it outlives the conversation | `result` |
 | `outbox`, `queue_jobs` | Jobs on their way; the second one is the queue `postgres` | |
 | `memories` | Notes of `save_memory` | `text` |
+| `memory_off` | Users who switched their memory off | |
+| `audit_copied` | How much of each audit chain has a copy in `audit.copy_to` | |
 | `run_vectors` | What the search by meaning compares, one row per answer; deleted with it | `vector` |
 | `schedules` | Runs by cron expression | `input` |
 | `feedback` | Scores and comments | `comment` |
@@ -153,13 +155,13 @@ What an agent can remember, and which kind to choose, is in [memory.md](memory.m
 | | Place |
 |---|---|
 | Messages, scratch files | Checkpoints and `agent_files` |
-| Notes of `save_memory` | `memories` |
+| Notes of `save_memory`, `save_episode`, `save_procedure` | `memories` |
 | `/memories/` | `agent_files`, or `persistence.path` |
 | Earlier conversations | `runs` |
 
 ## Uploaded files
 
-`storage` holds the uploaded file, encrypted by this application unless `storage.encrypt` is off. Files from before the key was set stay as they are until `rotate-key` runs. `vector` holds the passages, **not encrypted**: use the encryption of the service. Personal data in passages is only masked on the way to an external embedding model and to an external chat model.
+`storage` holds the uploaded file, encrypted by this application unless `storage.encrypt` is off. Files from before the key was set stay as they are until `rotate-key` runs. `vector` holds the passages, **not encrypted** unless [`knowledge.encrypt_passages`](how-to/encrypt-passages.md) is on: use the encryption of the service. Personal data in passages is only masked on the way to an external embedding model and to an external chat model.
 
 ## Deletion
 
@@ -167,6 +169,7 @@ What an agent can remember, and which kind to choose, is in [memory.md](memory.m
 |---|---|
 | One conversation | `DELETE /v1/threads/{id}`: runs, approvals, feedback, checkpoints, files, events, the sandbox |
 | Old conversations | `retention.conversation_days`, counted from the last message; the periodic job `retention` deletes them |
+| Old notes, old files under `/memories/` | `retention.note_days` for each kind, `retention.memory_file_days`; the same job |
 | Everything about a user | `POST /v1/privacy/erase`; `POST /v1/privacy/export` first returns all of it as JSON |
 | Events | after `eventbus.ttl_seconds` |
 | Idempotency records | after 24 hours |
@@ -175,4 +178,4 @@ What an agent can remember, and which kind to choose, is in [memory.md](memory.m
 
 The action ledger and the audit chain stay in every case. They record what was done in other systems, and the audit chain names users by a pseudonym. A conversation with an active run is not deleted; cancel the run first.
 
-`wallet-assistant-admin verify-audit` recalculates the hashes of the audit chain and names the first row that does not fit.
+`wallet-assistant-admin verify-audit` recalculates the hashes of the audit chain. Several chains and a copy elsewhere: [operations.md](operations.md#audit-trail).

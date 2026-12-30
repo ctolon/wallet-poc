@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+from datetime import datetime
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -64,3 +65,12 @@ class AgentFiles:
             )
         async with self._engine.begin() as c:
             return (await c.execute(query)).rowcount
+
+    async def purge(self, before: datetime) -> int:
+        """Files of users that nobody has changed since."""
+        async with self._engine.begin() as c:
+            return (
+                await c.execute(
+                    sa.delete(table).where(table.c.owner.startswith("user/"), table.c.created_at < before)
+                )
+            ).rowcount

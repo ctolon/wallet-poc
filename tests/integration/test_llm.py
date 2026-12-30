@@ -251,6 +251,29 @@ async def ask(settings: Any, user: str, **config: Any) -> dict[str, Any]:
         return await api.ask(api.as_(user), f"{IBAN} please", body["slug"])
 
 
+async def test_names_do_not_reach_an_external_model(
+    make_settings: Any, llm_url: str, user: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wallet_assistant.adapters.presidio import NameFinder
+
+    async def looked(self: Any, text: str) -> list[tuple[str, str]]:
+        return [("PERSON", "Ada")] if "Ada" in text else []
+
+    monkeypatch.setattr(NameFinder, "_ask", looked)
+    requests.clear()
+    settings = make_settings(llm={"models": models(llm_url)}, names={"url": "http://names"})
+    run = await ask(settings, user, model="litellm", system_prompt="You work for Ada.")
+    assert run["status"] == "succeeded", run["error"]
+    sent = [json.dumps(r[1]) for r in requests]
+    assert (
+        len(sent) == 2
+        and not any("Ada" in s for s in sent)
+        and "PERSON_1" in sent[0]
+        and "Hello, <PERSON_1>!" in sent[1]
+    )
+    assert IBAN in run["output"]
+
+
 @pytest.mark.parametrize("alias", ["default", "vllm", "litellm", "compatible", "anthropic"])
 async def test_provider_round_trip(make_settings: Any, llm_url: str, user: str, alias: str) -> None:
     requests.clear()

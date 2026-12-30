@@ -279,7 +279,7 @@ class ApprovalOut(BaseModel):
     args: dict[str, Any]
     summary: str = Field(description="Built from the arguments, never from the model's text")
     allowed_decisions: list[Literal["approve", "reject", "answer"]] = Field(
-        description="`answer` for a question of the agent (tool `ask_user`), with the text in `message`"
+        description="`answer` for a question of the agent (tool `ask_user`) and for a tool that the client runs, with the text or the result in `message`"
     )
     status: ApprovalStatus
     expires_at: datetime
@@ -386,8 +386,15 @@ class FeedbackOut(BaseModel):
 
 class MemoryOut(BaseModel):
     id: str
+    kind: str = Field(description="fact, episode or procedure")
     text: str
     created_at: datetime
+
+
+class MemorySwitch(Body):
+    on: bool = Field(
+        description="false: agents neither read nor write notes, files under /memories/ and earlier conversations"
+    )
 
 
 class KnowledgeBaseOut(BaseModel):
@@ -522,6 +529,22 @@ class ChatCompletion(BaseModel):
     n: int | None = None
 
 
+class ResponseCreate(BaseModel):
+    """The supported part of OpenAI's request. Unknown sampling options are accepted and ignored."""
+
+    model: str
+    input: str | list[dict[str, Any]]
+    instructions: str | None = None
+    previous_response_id: str | None = None
+    conversation: str | dict[str, Any] | None = None
+    store: bool = True
+    background: bool = False
+    stream: bool = False
+    tools: list[dict[str, Any]] | None = None
+    text: dict[str, Any] | None = None
+    metadata: dict[str, Any] | None = None
+
+
 class ScheduleCreate(BaseModel):
     agent: str = Field(description="Agent id or slug")
     cron: str = Field(description="Five fields: minute hour day month weekday", examples=["0 9 * * 1-5"])
@@ -543,6 +566,7 @@ class ScheduleOut(BaseModel):
     enabled: bool
     last_run_id: str | None
     last_error: str | None
+    confirmed_at: datetime
     created_at: datetime
 
 

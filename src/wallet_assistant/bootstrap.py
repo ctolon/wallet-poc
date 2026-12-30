@@ -34,6 +34,7 @@ from wallet_assistant.adapters.persistence.encrypted_storage import EncryptedSto
 from wallet_assistant.adapters.persistence.passages import PassageIndex
 from wallet_assistant.adapters.persistence.tables import STATE_FILE, STATE_TABLES, metadata
 from wallet_assistant.adapters.persistence.uow import uow_factory
+from wallet_assistant.adapters.presidio import NameFinder
 from wallet_assistant.adapters.queue.by_role import JobQueues
 from wallet_assistant.adapters.registry import load
 from wallet_assistant.adapters.secrets.providers import resolve_secrets
@@ -41,6 +42,7 @@ from wallet_assistant.adapters.skills.library import SkillLibrary
 from wallet_assistant.adapters.skills.sources import library
 from wallet_assistant.adapters.speech import HttpSpeech
 from wallet_assistant.adapters.telemetry.telemetry import AppTelemetry
+from wallet_assistant.adapters.vector.encrypted import EncryptedVectors
 from wallet_assistant.adapters.web import Web
 from wallet_assistant.adapters.webhook_sender import SafeWebhookSender
 from wallet_assistant.agent_runtime import context
@@ -48,6 +50,7 @@ from wallet_assistant.agent_runtime.context import own as own_context
 from wallet_assistant.agent_runtime.guards import Checks, Guards
 from wallet_assistant.agent_runtime.guards import own as own_guards
 from wallet_assistant.agent_runtime.guards.models import judges
+from wallet_assistant.agent_runtime.notes import noted
 from wallet_assistant.agent_runtime.runtime import PydanticAgentRuntime
 from wallet_assistant.agent_runtime.sandbox.base import ThreadSandbox
 from wallet_assistant.agent_runtime.state import FileStore, StepStore
@@ -63,6 +66,7 @@ from wallet_assistant.application.images import ImageService
 from wallet_assistant.application.knowledge import KnowledgeService
 from wallet_assistant.application.messages import ConversationMessages
 from wallet_assistant.application.ports import (
+    AuditSink,
     EventBus,
     MessageQueue,
     RateLimiter,
@@ -115,6 +119,8 @@ class Container:
     """Readiness checks by dependency name."""
     recall: RecallService | None = None
     """Embeds finished answers, with features.semantic_recall."""
+    audit_sink: AuditSink | None = None
+    """Where a second copy of the audit trail goes, with audit.copy_to."""
 
 
 @asynccontextmanager
@@ -180,7 +186,7 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
             await limiter.start()
 
         telemetry = closing(AppTelemetry(settings))
-        audit = Audit(settings.auth.api_key_pepper.get_secret_value())
+        audit = Audit(settings.auth.api_key_pepper.get_secret_value(), settings.audit.chains)
 
         queue_args = {"postgres": [engine], "redis": [redis]}.get(settings.queue.backend, [])
 
@@ -188,6 +194,7 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
             own = settings.queue.model_copy(update={"topic": f"{settings.queue.topic}-{role}"})
             return load("queue", settings.queue.backend)(own, *queue_args)
 
+        in_steps = settings.queue.backend == "temporal" and settings.queue.temporal_mode == "steps"
         queue = JobQueues(queue_of)
         await queue.start()
         closing(queue)
@@ -207,7 +214,12 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
         embedder = load("embedding", settings.embedding.provider)(settings.embedding)
         e = settings.embedding  # vectors of another model, length or prefix cannot be compared
         meaning = f"{e.provider}/{e.model}/{e.dimensions}/{e.document_prefix}"
-        vectors = load("vector", settings.vector.backend if f.rag else "memory")(settings.vector)
+        vectors = EncryptedVectors(
+            load("vector", settings.vector.backend if f.rag else "memory")(settings.vector),
+            cipher,
+            settings.knowledge.encrypt_passages,
+        )
+        cipher.seals_sources = settings.knowledge.encrypt_passages
         await vectors.start(embedder.dimensions)
         closing(vectors)
 
@@ -244,10 +256,11 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
                 every_step=True,
             )
             async def notes(wanted: context.Wanted) -> str | None:
-                most = runtime.settings.agents.max_memories
                 async with uow() as u:
-                    saved = await u.memories.find(limit=most, ascending=True, user_id=wanted.run.user_id)
-                return to_json([x.text for x in saved]) if saved else None
+                    if await u.memory_off.get(wanted.run.user_id):
+                        return None
+                    saved = await u.memories.find(limit=2000, ascending=True, user_id=wanted.run.user_id)
+                return to_json(noted(saved)) if saved else None
 
         @sources.add(
             context.KNOWLEDGE,
@@ -274,6 +287,7 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
         if f.conversation_messages:
             builtin.register_messages(fixed, messages)
         builtin.register_questions(fixed)
+        builtin.register_client_tools(fixed, settings.client_tools)
         if f.web_search and (settings.web_search.url or settings.web_search.api_key):
             builtin.register_web(fixed, Web(settings.web_search))
         if f.rag:
@@ -309,7 +323,7 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
                     results=s.agents.recall_results,
                     **about_recall,
                 )
-                builtin.register_memory(tools, uow, s.agents.max_memories, recall, s.agents.refuse_in_notes)
+                builtin.register_memory(tools, uow, s.agents, recall)
             servers = McpServers(s.mcp_servers if f.mcp else {}, CredentialStore(uow))
             if f.mcp:
                 await mcp_tools.register(tools, servers, f.hitl, s.retries.tools)
@@ -330,6 +344,7 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
                 sandbox,
                 skills,
             )
+            made.names = NameFinder(s.names, guard_http) if s.names.url else None
             made.mcp = servers
             return made
 
@@ -337,7 +352,8 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
             r = s.runs
             return RunPolicy(
                 r.lease_seconds, r.poll_seconds, r.timeout_seconds, r.max_attempts, r.max_input_chars, r.shutdown_seconds,
-                s.quota.tokens_per_day, runtime.approvals.terms,
+                s.quota.tokens_per_day, s.quota.tokens_per_run, runtime.approvals.terms,
+                step_by_step=in_steps, queued=in_steps,
             )  # fmt: skip
 
         runtime = await made_from(settings)
@@ -390,7 +406,7 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
             threads=ThreadService(uow, runtime, storage, audit, telemetry, bus), runs=runs, actions=actions, live=live, prompts=prompts, messages=messages,
             images=images, speech=closing(HttpSpeech(settings.speech)),
             knowledge=knowledge, sources=documents_from,
-            schedules=ScheduleService(uow, runs, lambda: runtime.settings.agents.max_schedules),
+            schedules=ScheduleService(uow, runs, lambda: runtime.settings.agents.max_schedules, lambda: runtime.settings.agents.schedule_days),
             skills=skills,
             api_keys=ApiKeyService(uow, audit, settings.auth.api_key_pepper.get_secret_value()),
             webhooks=WebhookService(uow, SafeWebhookSender(settings.webhooks), audit, settings.webhooks.max_attempts, settings.retries.webhooks.wait), health=health,
@@ -398,6 +414,10 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
         if kept or prompts:
             closing(live)
             await live.start()
+        if settings.audit.copy_to.backend != "none":
+            container.audit_sink = closing(
+                load("audit", settings.audit.copy_to.backend)(settings.audit.copy_to)
+            )
         if f.memory and f.semantic_recall:
             container.recall = RecallService(uow, 0, embed=embedder.embed, model=meaning)
         yield container

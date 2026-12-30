@@ -19,7 +19,8 @@ flowchart LR
   run -. a tool asks .-> wait[Waits for the user]
 ```
 
-- It runs as the user who created it, with the groups they had then.
+- It runs as the user who created it, with the groups they had then. Nobody can be asked at three in the morning, so a person who leaves a group keeps its agents in their schedules.
+- `agents.schedule_days` limits that: after so many days a schedule stops until its user switches it on again with `{"enabled": true}`. That takes over the groups they have now. The default 0 never stops one. When somebody leaves the company, `POST /v1/privacy/erase` for them removes their schedules too.
 - A tool that asks still asks. Give an agent for schedules only tools that read, or the run waits until it expires.
 - `PATCH /v1/schedules/{id}` with `{"enabled": false}` pauses it. A user can have `agents.max_schedules`.
 

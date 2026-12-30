@@ -58,6 +58,24 @@ async def test_a_due_schedule_runs_once_for_its_user(make_settings: Any, user: s
         assert entry["last_run_id"] == run["id"] and datetime.fromisoformat(entry["next_run_at"]) > now()
 
 
+async def test_a_schedule_stops_until_its_user_confirms_it(make_settings: Any, user: str) -> None:
+    async with running(make_settings(agents={"schedule_days": 30}), worker=False) as api:
+        h = api.as_(user)
+        made = (await api.http.post("/v1/schedules", headers=h, json=DAILY)).json()
+        async with api.c.uow() as uow:
+            await uow.schedules.cas(made["id"], {}, confirmed_at=now() - timedelta(days=31), groups=["left"])
+            await uow.commit()
+        await make_due(api, made["id"])
+        assert await api.c.schedules.start_due() == 0
+        [entry] = (await api.http.get("/v1/schedules", headers=h)).json()["data"]
+        assert entry["enabled"] is False and "30 days" in entry["last_error"]
+        await api.http.patch(f"/v1/schedules/{made['id']}", headers=h, json={"enabled": True})
+        async with api.c.uow() as uow:
+            assert (await uow.schedules.get(made["id"])).groups == []  # those of today
+        await make_due(api, made["id"])
+        assert await api.c.schedules.start_due() == 1
+
+
 async def test_schedules_are_private_and_can_be_paused(api: Client, user: str) -> None:
     h, other = api.as_(user), api.as_("someone-else")
     made = (await api.http.post("/v1/schedules", headers=h, json=DAILY)).json()

@@ -12,7 +12,7 @@ from opensandbox.models.sandboxes import NetworkPolicy, NetworkRule, SandboxFilt
 from opensandbox.sync.manager import SandboxManagerSync
 from opensandbox.sync.sandbox import SandboxSync
 
-from wallet_assistant.agent_runtime.sandbox.shell import IMAGE, WORKDIR, ShellMachine, limited
+from wallet_assistant.agent_runtime.sandbox.shell import IMAGE, WORKDIR, ShellMachine, capped, limited
 from wallet_assistant.config.settings import SandboxSettings
 
 USER = 10001
@@ -77,7 +77,7 @@ class OpenSandbox(ShellMachine):
 
     def _run(self, script: str, env: dict[str, str], seconds: int) -> tuple[int, bytes, bytes]:
         options = RunCommandOpts(working_directory=WORKDIR, envs={"HOME": WORKDIR, **env}, uid=USER, gid=USER)
-        done = self.sandbox.commands.run(shlex.join(limited(script, seconds)), opts=options)
+        done = self.sandbox.commands.run(shlex.join(limited(capped(script), seconds)), opts=options)
         out, err = ("".join(m.text for m in part).encode() for part in (done.logs.stdout, done.logs.stderr))
         code = 1 if done.exit_code is None else done.exit_code
         return 137 if code < 0 else code, out, err  # below zero: ended by a signal

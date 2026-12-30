@@ -8,10 +8,13 @@ flowchart LR
   dotenv[.env in the working folder] --> wins
   secrets[File in AGENTBURST_SECRETS] --> wins
   config[File in AGENTBURST_CONFIG<br/>deploy/config.yaml] --> wins
+  profiles[Profiles in AGENTBURST_PROFILES] --> wins
   default[Default in settings.py] --> wins[Settings]
 ```
 
 The first source that has a value wins, from top to bottom. Both files may be YAML or JSON and have the same form; keep what is secret in the second one, or name references in the first.
+
+Profiles are ready sets of settings below your own files: [choose-a-setup.md](choose-a-setup.md#profiles).
 
 - The setting `a.b.c` is the environment variable `A__B__C`. Lists and maps are written as JSON: `API__SERVE='["agents","conversations"]'`.
 - In Compose, `deploy/config.yaml` is mounted into the containers and `app.env` holds the environment variables. The file `.env` belongs to Compose itself: services, ports, passwords.
@@ -64,7 +67,7 @@ The tables are written from the code by `docs/tables.py`, and a test compares th
 | `features.rag` | true or false | `true` | Knowledge bases: upload, indexing, `search_knowledge` |
 | `features.semantic_recall` | true or false | `false` | `search_conversations` also finds what means the same, with the model under `embedding` |
 | `features.memory` | true or false | `true` | The tools save_memory, forget_memory, search_conversations and read_conversation, and /v1/memories |
-| `features.openai_compat` | true or false | `true` | /v1/chat/completions and /v1/models |
+| `features.openai_compat` | true or false | `true` | /v1/responses, /v1/chat/completions and /v1/models |
 | `features.agui` | true or false | `true` | /v1/agents/{id}/agui |
 | `features.a2a` | true or false | `true` | /a2a, and the peers in `a2a.peers` as tools |
 | `features.mcp_server` | true or false | `true` | /mcp: the agents as tools of other programs |
@@ -246,6 +249,7 @@ Prompts from the MLflow Prompt Registry, with `features.mlflow`. Credentials: th
 | `llm.models.<name>.region` | text | empty | bedrock only |
 | `llm.models.<name>.external` | true or false | empty | Text leaves the organisation. Decides PII masking. |
 | `llm.models.<name>.prompt_caching` | true or false | `true` | anthropic only; other providers cache by themselves |
+| `llm.models.<name>.keep_reasoning` | true or false | `false` | Give the model its own thinking back after each tool call of the same answer, for models that go on from it. Never saved; costs input tokens |
 | `llm.models.<name>.responses_api` | true or false | empty | Use the OpenAI Responses API, which new OpenAI models need for tools. Default: only for `openai` |
 | `llm.models.<name>.max_tokens` | number | `2048` | Longest answer; thinking counts too |
 | `llm.models.<name>.timeout` | number | `60` | Seconds for one request |
@@ -279,6 +283,7 @@ Prompts from the MLflow Prompt Registry, with `features.mlflow`. Credentials: th
 | `queue.max_deliveries` | number | `5` | After that many failures a job goes to the dead letters |
 | `queue.api_key` | secret | empty | Temporal Cloud only |
 | `queue.namespace` | text | `default` | temporal only |
+| `queue.temporal_mode` | `job` or `steps` | `job` | temporal only. `job`: one activity executes a run. `steps`: every answer of the model and the tools it calls are activities of their own, see temporal.md |
 | `queue.lost_after_seconds` | number, at least 15 | `45` | temporal only: silence after which a worker counts as dead |
 | `queue.region` | text | `us-east-1` | sqs only |
 | `queue.project` | text | empty | pubsub only |
@@ -360,6 +365,7 @@ Reorders search results with a cross-encoder behind a Cohere-style `/rerank` API
 | `knowledge.per_document` | number, at least 1 | empty | Most passages from one document, so that a long one does not push out the others |
 | `knowledge.passages` | number, at least 1, at most 50 | `5` | How many an agent gets for a question |
 | `knowledge.min_score` | number | empty | Leave out passages whose score in the search by meaning is lower. The right value depends on `vector.metric` and the embedding model |
+| `knowledge.encrypt_passages` | true or false | `false` | Passages are encrypted before they reach the vector store, and where an answer quotes them. Needs `search: vector`, because encrypted words cannot be searched. The vectors stay readable, and tell something about the text |
 | `knowledge.language` | text | `simple` | For the search by words in PostgreSQL: `simple` takes words as they are, `english`, `german`, `turkish`... also find other forms |
 | `knowledge.max_filtered_documents` | number, at least 1, at most 10000 | `2000` | Up to so many document ids are sent to the vector store with a filter. When more fit, more passages are asked for and filtered afterwards |
 | `knowledge.chunks.size` | number, at least 200, at most 4000 | `1200` | Most characters in a passage |
@@ -445,9 +451,14 @@ What all agents share. Everything else belongs to the agent itself: agent_runtim
 | `agents.summary_prompt` | text | empty | How to summarise a long conversation; must contain {messages}. The library's own when empty |
 | `agents.keep_messages` | number, at least 1 | `10` | Newest messages that a summary leaves alone |
 | `agents.keep_tool_results` | number, at least 0 | `3` | Newest tool results that clearing leaves alone |
+| `agents.max_parallel_delegations` | number, at least 0 | `0` | Subagents of one answer that work at the same time, for agents that set no number of their own; the others wait. 0: no limit |
 | `agents.code_seconds` | number, at least 1 | `5` | Time limit of the code interpreter |
 | `agents.forward_headers` | list of text | empty | Headers of the client that your own tools find in ctx.client_headers |
 | `agents.max_memories` | number, at least 1 | `100` | Notes that `save_memory` keeps for each user |
+| `agents.memory_kinds` | list of `episode` or `procedure` | empty | More kinds of notes: `episode` adds the tool save_episode, for what happened and how it ended. `procedure` adds save_procedure, for how this user wants a task done |
+| `agents.max_episodes` | number, at least 1 | `20` | Episodes of each user; the oldest makes room for a new one. All of them are in every request |
+| `agents.max_procedures` | number, at least 1 | `20` | Procedures of each user. All of them are in every request |
+| `agents.users_switch_memory` | true or false | `false` | Users may switch their memory off and on with PUT /v1/memories/settings. Off: agents neither read nor write any of it |
 | `agents.refuse_in_notes` | list of `secrets` or `personal_data` or `amounts` | `["secrets", "personal_data"]` | What `save_memory` refuses, whatever the model decides: passwords and keys, numbers and addresses that name a person, amounts of money |
 | `agents.timezone` | text | `UTC` | Where the users are, such as Europe/Istanbul: decides what `date` in a prompt is, and which day an earlier conversation belongs to |
 | `agents.max_message_hops` | number, at least 1 | `4` | How many messages in a row conversations may cause among themselves, with features.conversation_messages |
@@ -455,6 +466,7 @@ What all agents share. Everything else belongs to the agent itself: agent_runtim
 | `agents.recall_results` | number, at least 1, at most 50 | `5` | How many earlier exchanges `search_conversations` returns at most |
 | `agents.recall_min_score` | number, at least -1, at most 1 | `0.3` | With features.semantic_recall: how alike (cosine) an earlier answer has to be. The right value depends on the embedding model |
 | `agents.max_schedules` | number, at least 1 | `20` | Schedules of each user |
+| `agents.schedule_days` | number, at least 0 | `0` | A schedule stops after this many days until its user switches it on again, which also takes over their present groups; 0 never stops one |
 | `agents.seed` | map of any value | empty | Fields of the first agent that `wallet-assistant-admin seed` sets differently |
 
 ### hitl
@@ -474,6 +486,15 @@ Which calls wait for the user. The rule with the exact name decides, then the fi
 | `hitl.commands.skip` | list of text | empty | These do not wait, if every command of the line is listed and nothing is redirected |
 | `hitl.agents_may_skip` | true or false | `false` | Whether `approvals` of an agent may skip what `policy` and `tools` ask for |
 | `hitl.question_expires_in_seconds` | number, more than 0 | `86400` | How long ask_user waits for the user |
+
+### client_tools
+
+A tool that the program in front of this API runs, such as one that opens a map or reads the position of a phone.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `client_tools.<name>.description` | text, at least 1 long, at most 1000 long | required | Tells the model when to use it |
+| `client_tools.<name>.parameters` | map of any value | see below | JSON Schema of the arguments |
 
 ### skills
 
@@ -525,6 +546,21 @@ Each half works when it has an address.
 | `speech.synthesis.timeout` | number | `60` | Seconds until the audio begins, and between its pieces |
 | `speech.synthesis.external` | true or false | `true` | Text leaves the organisation, so personal data is removed from it |
 
+### names
+
+Finds names, addresses and more with an analyzer of Presidio, so that they are masked and put back like the rest. Off without `url`.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `names.url` | text | empty | Address of presidio-analyzer, such as http://presidio-analyzer:3000 |
+| `names.language` | text | `en` | Language of the texts. The analyzer needs a model for it |
+| `names.entities` | list of text | `["PERSON", "LOCATION"]` | What it looks for, by the names of Presidio. Empty: everything it knows |
+| `names.min_score` | number, at least 0, at most 1 | `0.5` | How sure it must be |
+| `names.ignore` | list of text | empty | Words that are never masked, such as the name of your company |
+| `names.when_it_fails` | `refuse` or `allow` | `refuse` | refuse: no text goes to an external model without this check |
+| `names.timeout` | number, more than 0 | `10` | Seconds for one text |
+| `names.max_chars` | number, at least 1000 | `20000` | A longer text is looked at in parts that overlap |
+
 ### guardrails
 
 Checks around the model. They complement hitl and the ledger, which do not depend on recognising text.
@@ -545,14 +581,15 @@ Checks around the model. They complement hitl and the ledger, which do not depen
 | `guardrails.models` | map of ModelGuard | empty | Models that judge texts, by a name of your choice |
 | `guardrails.models.<name>.type` | `decision` or `safety` or `classifier` | required | decision: a chat model judges by `policy`. safety: a model trained for it that answers `safe` or `unsafe`, such as Llama Guard. classifier: a service that gives labels a score |
 | `guardrails.models.<name>.places` | list of `input` or `tools` or `output`, at least 1 long | `["input"]` | Where it looks |
-| `guardrails.models.<name>.action` | `refuse` or `flag` | `refuse` | refuse the text, or only count and log it, to try a guard out |
+| `guardrails.models.<name>.action` | `refuse` or `flag` or `change` | `refuse` | refuse: what it blocks or wants to change is refused. flag: only count and log it, to try a guard out. change: go on with the text it returns, and refuse what it blocks; for the apis `guardrail` and `litellm` |
 | `guardrails.models.<name>.when_it_fails` | `refuse` or `allow` | `refuse` | When it does not answer in time, or not in the expected form |
 | `guardrails.models.<name>.for_all` | true or false | `true` | Every agent. Otherwise only those that name it in `guards` |
 | `guardrails.models.<name>.model` | text | empty | decision and safety: a name from llm.models. classifier: what the service calls the model, if it asks |
 | `guardrails.models.<name>.policy` | text | empty | decision: what to block, in words. May be a Jinja template and take in a snippet; a general policy when empty |
 | `guardrails.models.<name>.ignore` | list of text | empty | Categories that do not count, such as S6 of Llama Guard |
 | `guardrails.models.<name>.url` | text | empty | classifier: full address of the endpoint |
-| `guardrails.models.<name>.api` | `tei` or `vllm` or `moderations` | `tei` | classifier: `/predict` of Text Embeddings Inference, `/classify` of vLLM, or `/moderations` as OpenAI has it |
+| `guardrails.models.<name>.api` | `tei` or `vllm` or `moderations` or `guardrail` or `litellm` | `tei` | classifier: `/predict` of Text Embeddings Inference, `/classify` of vLLM, `/moderations` as OpenAI has it, a service with the generic guardrail API of LiteLLM, or `/guardrails/apply_guardrail` of a LiteLLM proxy with `model` as the name of the guardrail |
+| `guardrails.models.<name>.params` | map of any value | empty | guardrail: sent as `additional_provider_specific_params`. litellm: more fields of the request, such as `language` or `entities` |
 | `guardrails.models.<name>.api_key` | secret | empty | classifier: sent as a bearer token |
 | `guardrails.models.<name>.external` | true or false | `true` | classifier: text leaves the organisation, so personal data is masked |
 | `guardrails.models.<name>.labels` | map of number | empty | classifier: from which score on a label counts. vllm: numbers of the classes, such as `1`. moderations: empty means what the service flags |
@@ -568,6 +605,7 @@ Checks around the model. They complement hitl and the ledger, which do not depen
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
 | `quota.tokens_per_day` | number, at least 0 | `0` | Per user over the last 24 hours; 0 means no limit |
+| `quota.tokens_per_run` | number, at least 0 | `0` | Most tokens of one run, set aside when it starts, so that runs at the same time cannot pass the limit of the day together; 0 only looks at what was used before |
 
 ### sandbox
 
@@ -685,6 +723,26 @@ Automatic deletion. Empty means kept until somebody deletes it. The action ledge
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
 | `retention.conversation_days` | number, at least 1 | empty | Days since the last message |
+| `retention.note_days` | map of number | empty | Days since a note was written, for each kind: `{ episode: 90 }`. `fact` stands for the notes of `save_memory` |
+| `retention.memory_file_days` | number, at least 1 | empty | Days since the last change of a file under /memories/ |
+
+### audit
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `audit.chains` | number, at least 1, at most 256 | `1` | Entries of one chain are written one after the other. More chains let more changes happen at the same time; may be changed at any time |
+| `audit.copy_to.backend` | `none` or `s3` or `postgres` or `kafka` | `none` |  |
+| `audit.copy_to.url` | secret | empty | postgres: the address of the other database. kafka: its servers, such as kafka:9092 |
+| `audit.copy_to.table` | text | `agentburst_audit` | postgres only; docs/operations.md has its definition |
+| `audit.copy_to.topic` | text | `wallet-assistant-audit` | kafka only; it must exist |
+| `audit.copy_to.bucket` | text | `wallet-assistant-audit` | s3 only; it must exist |
+| `audit.copy_to.prefix` | text | `audit` | s3 only: the folder in the bucket |
+| `audit.copy_to.retain_days` | number, at least 0 | `0` | s3 only: Object Lock in compliance mode, so that nobody can delete a copy for this long. 0 leaves it to the bucket |
+| `audit.copy_to.endpoint_url` | text | empty | s3 only: a server other than AWS |
+| `audit.copy_to.region` | text | `us-east-1` | s3 only |
+| `audit.copy_to.access_key` | secret | empty | s3 only; empty uses the usual AWS places |
+| `audit.copy_to.secret_key` | secret | empty | s3 only |
+| `audit.copy_to.batch` | number, at least 1, at most 10000 | `500` | Most entries in one go |
 
 ### rate_limit
 
@@ -771,6 +829,8 @@ This is the body of `POST /v1/agents` under `config`. [agents.md](agents.md) exp
 | `subagents[].skills` | list of text | empty | Names of skills |
 | `general_purpose_subagent` | true or false | `false` | Adds a copy of the agent for long side tasks, with a context of its own |
 | `max_delegations` | number, at least 1, at most 100 | `10` | Tasks for subagents in one run |
+| `max_parallel_delegations` | number, at least 1, at most 100 | empty | How many of them work at the same time; agents.max_parallel_delegations when empty |
+| `delegation_scripts` | true or false | `false` | The agent may also write a script that starts many subagents and combines what they find. Only with subagents that read and never ask the user |
 | `planning` | true or false | `false` | Lets the agent keep a to-do list for the conversation |
 | `files` | `none` or `scratch` or `persistent` | `none` | scratch: files that live with the conversation. persistent: also /memories/, kept per user |
 | `file_permissions` | list of FilePermission | empty | Which paths may be read and written |

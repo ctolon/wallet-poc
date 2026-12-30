@@ -263,8 +263,8 @@ Until step 2 is done, only the search by words finds something. Do it on a secon
 | | Place | Encrypted by this application |
 |---|---|---|
 | Names, states, sources | Database, `knowledge_bases`, `files`, `documents`, `source_states` | no |
-| Words and passages | Database, `passages` | no: what is encrypted cannot be searched |
+| Words and passages | Database, `passages` | no: what is encrypted cannot be searched. Empty with `search: vector` |
 | Uploaded files | `storage`, see [adapters.md](adapters.md#file-storage) | yes, with `storage.encrypt` |
-| Passages and vectors | `vector`, one collection for all knowledge bases, see [adapters.md](adapters.md#vector-store) | no |
+| Passages and vectors | `vector`, one collection for all knowledge bases, see [adapters.md](adapters.md#vector-store) | the passages with [`knowledge.encrypt_passages`](how-to/encrypt-passages.md), the vectors never |
 
 Encrypt the disks if the documents need it. For a single machine without other servers use `sqlite` or `filesystem` for `vector.backend` and `storage.backend`. `make dev data=data/dev` does that by itself.

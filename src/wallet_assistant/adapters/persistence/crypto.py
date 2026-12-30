@@ -28,6 +28,7 @@ def key_name(key: bytes) -> str:
 
 class Cipher:
     def __init__(self, key_b64: str, old: Sequence[str] = ()) -> None:
+        self.seals_sources = False  # knowledge.encrypt_passages: also the passages an answer quotes
         self._keys = dict[str, AESGCM]()
         self._turns = list[tuple[float, str]]()  # from when on which key encrypts
         self.unknown: Callable[[], None] = lambda: None  # asked to look for a key that is missing

@@ -1,6 +1,6 @@
 {
   "template": "https://github.com/ctolon/cookiecutter-agentburst-pydantic-ai.git",
-  "commit": "aadbc6509259f8f8ee297b6b6243b92b47c58544",
+  "commit": "9f84bb420b8b84f006234efaa4a355e2d64a2b76",
   "answers": {
     "a2a": true,
     "ag_ui": true,
@@ -51,6 +51,7 @@
     "vault": true,
     "vector_store": "pgvector",
     "web": true,
-    "web_search": "searxng"
+    "web_search": "searxng",
+    "audit_copy": "none"
   }
 }

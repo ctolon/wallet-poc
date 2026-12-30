@@ -306,6 +306,23 @@ async def test_audit_log_cannot_be_changed(api: Client) -> None:
                 await c.execute(text(statement))
 
 
+async def test_every_table_is_described(api: Client) -> None:
+    from sqlalchemy import text
+
+    from tests.unit.test_database_docs import PAGE, described
+
+    if api.c.engine.dialect.name == "sqlite":
+        pytest.skip("the page describes PostgreSQL")
+    query = "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema() ORDER BY ordinal_position"
+    found: dict[str, list[str]] = {}
+    async with api.c.engine.connect() as c:
+        for table, column in (await c.execute(text(query))).all():
+            found.setdefault(table, []).append(column)
+    page = described(PAGE.split("\n## Vector store")[0].split("\n## Files of SQLite")[0])
+    found = {k: v for k, v in found.items() if v != ["id", "kb", "doc", "text", "source", "vector"]}
+    assert {k: sorted(v) for k, v in found.items()} == {k: sorted(v) for k, v in page.items()}
+
+
 async def test_usage_features_and_tools(api: Client, user: str) -> None:
     await api.ask(api.as_(user), "hello")
     usage = (await api.http.get("/v1/admin/usage", headers=api.admin)).json()["data"]

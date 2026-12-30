@@ -1,0 +1,7 @@
+# More that waits for the user, and nothing shown before it is checked.
+api: { docs: false }
+hitl:
+  untrusted: [web_search, fetch_page, "mcp:*", "a2a:*", "client/*"] # after text of strangers every tool that changes something asks
+guardrails:
+  output: whole # users wait until the whole answer has passed
+agents: { schedule_days: 30 } # then the user has to renew a schedule

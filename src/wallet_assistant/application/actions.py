@@ -249,6 +249,7 @@ class ActionService:
             or run.cancel_requested
             or run.status != RunStatus.RUNNING
             or run.attempt != ctx.attempt
+            or (ctx.lease is not None and run.lease_owner != ctx.lease)
         )
 
     @staticmethod

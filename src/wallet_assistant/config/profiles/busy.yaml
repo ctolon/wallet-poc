@@ -1,0 +1,6 @@
+# Many users at the same time. Read docs/choose-a-setup.md first: the database has to allow the connections.
+audit: { chains: 16 }
+database: { pool_size: 20 }
+server: { threads: 64, max_connections: 2000 }
+runs: { worker_concurrency: 32 }
+eventbus: { ttl_seconds: 900 }

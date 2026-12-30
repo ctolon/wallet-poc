@@ -52,11 +52,11 @@ The risks by name; their numbers change between editions.
 | Risk | Here | Left for you |
 |---|---|---|
 | Prompt injection | Tools, groups and approvals are fixed outside of the model; `hitl.untrusted`; `guardrails` rules for phrases you know, or a classifier in `guardrails.models` | Keep agents that read the web apart from agents that change things |
-| Disclosure of sensitive information | Masking before external models, `redact` rules on answers, owner check on every row, encryption, groups on documents | Names and addresses are not recognised. Passages and vectors are not encrypted: encrypt the disks |
+| Disclosure of sensitive information | Masking before external models, `redact` rules on answers, owner check on every row, encryption, groups on documents | Names and addresses are only recognised with [`names.url`](how-to/mask-names.md), and never all of them. Passages are not encrypted unless [`knowledge.encrypt_passages`](how-to/encrypt-passages.md) is on, vectors never: encrypt the disks |
 | Excessive agency | An agent has only the tools in its definition; writing tools ask; the ledger lets a call happen once; limits on calls and time | Write tools that take the user from `ctx`, never from an argument |
 | Supply chain | Locked versions; the workflow `security` checks packages, images and the history for secrets; actions are pinned to a commit; released images carry a package list and a signed origin | MCP servers run code of others: pin their version too. Model weights you host yourself |
 | Poisoned data and models | Only `knowledge:write` adds documents, and an answer names its sources; notes of an agent belong to one user | Who can write into the folders and buckets that are synced |
-| Unbounded consumption | Rate limit, tokens per day, limits per run for calls, time and size | Set `quota.tokens_per_day`: it is off by default |
+| Unbounded consumption | Rate limit, tokens per day, limits per run for calls, time and size | Set `quota.tokens_per_day` and `quota.tokens_per_run`: they are off by default |
 | Misinformation | Sources with every answer, evaluations that can stop a release | Say to users that answers can be wrong |
 | Leaked system prompt | Assume that it leaks: no secret and no rule of access is in it | Do not write any into yours |
 | Weak spots of vectors and embeddings | The application fixes the knowledge bases and the documents a user may see before it searches, not after | Access to the vector store itself: it knows no users |

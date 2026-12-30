@@ -10,6 +10,7 @@ import asyncio
 import base64
 import os
 from contextlib import asynccontextmanager, suppress
+from dataclasses import replace
 from typing import Any
 
 import httpx
@@ -190,6 +191,8 @@ async def running(settings: Settings, worker: bool = True) -> Any:
     app = create_app(settings)
     async with app.router.lifespan_context(app):
         c = app.state.container
+        if os.environ.get("TEST_STEPS"):  # the same tests with every run given back after each step
+            c.runs.use(replace(c.runs._policy, step_by_step=True))
         root = Principal("test", "test", frozenset({"admin"}))
         with suppress(Conflict):
             await c.agents.create(

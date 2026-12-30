@@ -15,6 +15,7 @@ PORTS: dict[str, Any] = {
     "keys": ports.KeyStore,
     "queue": ports.MessageQueue,
     "eventbus": ports.EventBus,
+    "audit": ports.AuditSink,
     "vector": ports.VectorStore,
     "storage": ports.ObjectStorage,
     "embedding": ports.Embedder,

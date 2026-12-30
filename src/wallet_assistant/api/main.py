@@ -38,6 +38,7 @@ from wallet_assistant.api.routers import (
     mcp_server,
     media,
     openai,
+    responses,
     schedules,
 )
 from wallet_assistant.api.routers import live as live_config
@@ -127,7 +128,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "audio": (f.speech, [media.audio_router]),
         "knowledge": (f.rag, [knowledge.router, knowledge.sources_router, knowledge.files_router]),
         "webhooks": (f.webhooks, [admin.webhooks_router]),
-        "openai": (f.openai_compat, [openai.router]),
+        "openai": (f.openai_compat, [openai.router, responses.router]),
         "agui": (f.agui, [agui.router]),
         "a2a": (f.a2a, [a2a.router]),
         "mcp_servers": (f.mcp, [mcp.router]),

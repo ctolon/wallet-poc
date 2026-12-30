@@ -12,11 +12,13 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from pydantic_ai import RunContext as AgentContext
-from pydantic_ai.agent import AgentRunResult, WrapperAgent
-from pydantic_ai.messages import ModelMessage, ModelMessagesTypeAdapter
+from pydantic_ai.agent import AgentRunResult, ModelRequestNode, WrapperAgent
+from pydantic_ai.messages import ModelMessage, ModelMessagesTypeAdapter, ModelResponse
+from pydantic_ai.usage import RunUsage
 from pydantic_ai_harness.step_persistence import ContinuableSnapshot, InMemoryStepStore, StepPersistence
 from pydantic_ai_harness.sub_agents import DelegatedTask
 
+from wallet_assistant.agent_runtime.parallel import slot
 from wallet_assistant.agent_runtime.state import StepStore
 
 
@@ -58,8 +60,26 @@ class _Snapshots(InMemoryStepStore):
     register_run = get_run = append_event = record_tool_effect = get_tool_effect = _nothing  # type: ignore[assignment]
 
 
+class StepDone(Exception):
+    """Ends the execution after a saved step, where `one_step` asks for it."""
+
+
+one_step: ContextVar[bool] = ContextVar("one_step", default=False)
+
+
 @dataclass
 class SaveSteps(StepPersistence[Any]):
+    async def after_node_run(self, ctx: AgentContext[Any], *, node: Any, result: Any) -> Any:
+        result = await super().after_node_run(ctx, node=node, result=result)
+        # Only here, where nothing is on its way any more. A subagent belongs to the step of the call that started it.
+        if one_step.get() and not current_place.get().scope:
+            called = isinstance(m := ctx.messages[-1], ModelResponse) and bool(
+                m.tool_calls
+            )  # not a text sent back by a rubric
+            if called and (isinstance(node, ModelRequestNode) or isinstance(result, ModelRequestNode)):
+                raise StepDone
+        return result
+
     async def on_run_error(self, ctx: AgentContext[Any], *, error: BaseException) -> AgentRunResult[Any]:
         # The last step is already saved. Saving again here would mark a call that is still on its way as
         # interrupted, or overwrite the work of the worker that has taken the run over.
@@ -112,13 +132,28 @@ class ResumableAgent(WrapperAgent[Any, Any]):
                 else c
                 for c in options.get("capabilities") or []
             ]
+            earlier = restore(saved.messages)
             options |= {
-                "message_history": restore(saved.messages),
+                "message_history": earlier,
                 "deferred_tool_results": None,
                 "capabilities": capabilities,
+                "usage": RunUsage(requests=sum(isinstance(m, ModelResponse) for m in earlier)),
             }
         token = current_place.set(place)
         try:
-            return await super().run(user_prompt, **options)
+            async with slot():
+                return await super().run(user_prompt, **options)
         finally:
             current_place.reset(token)
+
+
+class ScriptedAgent(WrapperAgent[Any, Any]):
+    """A subagent that a script starts. Nothing of it is saved: after a crash the whole script runs again."""
+
+    def __init__(self, wrapped: Any, listen: Any) -> None:
+        super().__init__(wrapped)
+        self._listen = listen
+
+    async def run(self, user_prompt: Any = None, **options: Any) -> Any:  # type: ignore[override]
+        async with slot():
+            return await super().run(user_prompt, **{**options, "event_stream_handler": self._listen})

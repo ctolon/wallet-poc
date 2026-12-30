@@ -14,6 +14,7 @@ from wallet_assistant.domain.models import (
     Approval,
     Feedback,
     Memory,
+    MemoryOff,
     Principal,
     Run,
     SpentTokens,
@@ -130,6 +131,19 @@ class ThreadService:
         async with self._uow() as uow:
             return await uow.memories.find(limit=500, user_id=user_of(principal))
 
+    async def remembers(self, principal: Principal) -> bool:
+        async with self._uow() as uow:
+            return not await uow.memory_off.get(user_of(principal))
+
+    async def switch_memory(self, principal: Principal, on: bool) -> None:
+        """Off keeps what is there, unread. Deleting it is a request of its own."""
+        user = user_of(principal)
+        async with self._uow() as uow:
+            await uow.memory_off.delete(id=user)
+            if not on:
+                await uow.memory_off.add(MemoryOff(user))
+            await uow.commit()
+
     async def forget(self, principal: Principal, memory_id: str | None = None) -> int:
         where = {"id": memory_id} if memory_id else {}
         async with self._uow() as uow:
@@ -158,7 +172,7 @@ class ThreadService:
                 for r in await _all(uow.runs, user_id=user)
             ]
             out["memories"] = [
-                {"id": x.id, "text": x.text, "created_at": x.created_at}
+                {"id": x.id, "kind": x.kind, "text": x.text, "created_at": x.created_at}
                 for x in await _all(uow.memories, user_id=user)
             ]
             out["schedules"] = [

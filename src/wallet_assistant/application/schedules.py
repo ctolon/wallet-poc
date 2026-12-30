@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -32,8 +32,10 @@ def next_time(cron: str, timezone: str, after: datetime) -> datetime:
 
 
 class ScheduleService:
-    def __init__(self, uow: UowFactory, runs: RunService, max_per_user: Callable[[], int]) -> None:
-        self._uow, self._runs, self._max = uow, runs, max_per_user
+    def __init__(
+        self, uow: UowFactory, runs: RunService, max_per_user: Callable[[], int], days: Callable[[], int]
+    ) -> None:
+        self._uow, self._runs, self._max, self._days = uow, runs, max_per_user, days
 
     async def create(self, p: Principal, agent_ref: str, cron: str, timezone: str, text: str) -> Schedule:
         user, first = user_of(p), next_time(cron, timezone, now())
@@ -58,8 +60,16 @@ class ScheduleService:
             entry = await uow.schedules.get(schedule_id, user_id=user_of(p))
             if not entry:
                 raise NotFound("schedule not found")
-            when = next_time(entry.cron, entry.timezone, now()) if enabled else entry.next_run_at
-            changed = await uow.schedules.cas(schedule_id, {}, enabled=enabled, next_run_at=when)
+            changes: dict[str, Any] = {"enabled": enabled}
+            if enabled:
+                await find_agent(uow, entry.agent_id, p)
+                changes |= {
+                    "next_run_at": next_time(entry.cron, entry.timezone, now()),
+                    "confirmed_at": now(),
+                    "groups": p.member_of,
+                    "last_error": None,
+                }
+            changed = await uow.schedules.cas(schedule_id, {}, **changes)
             await uow.commit()
         if not changed:
             raise NotFound("schedule not found")
@@ -79,7 +89,16 @@ class ScheduleService:
         started = 0
         async with self._uow() as uow:
             due = await uow.schedules.find(ascending=True, enabled=True, next_run_at__lt=now())
+        days = self._days()
         for entry in due:
+            if days and entry.confirmed_at < now() - timedelta(days=days):
+                async with self._uow() as uow:
+                    reason = f"stopped after {days} days; switch it on again to go on"
+                    await uow.schedules.cas(
+                        entry.id, {"confirmed_at": entry.confirmed_at}, enabled=False, last_error=reason
+                    )
+                    await uow.commit()
+                continue
             async with self._uow() as uow:
                 mine = await uow.schedules.cas(
                     entry.id,

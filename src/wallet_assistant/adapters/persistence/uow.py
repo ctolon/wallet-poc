@@ -31,10 +31,13 @@ class SqlRepository[T]:
         self._conn, self._table, self._entity, self._cipher = conn, table, entity, cipher
         self._names = [f.name for f in dataclasses.fields(entity)]  # type: ignore[arg-type]
         self._encrypted = {c.name for c in table.c if c.info.get("encrypted")}
+        self._sealed = {c.name for c in table.c if c.info.get("sealed")}
 
     def _dump(self, values: dict[str, Any]) -> dict[str, Any]:
         return {
-            k: self._cipher.encrypt(v) if k in self._encrypted and v is not None else v
+            k: self._cipher.encrypt(v)
+            if v is not None and (k in self._encrypted or (k in self._sealed and self._cipher.seals_sources))
+            else v
             for k, v in values.items()
         }
 
@@ -42,6 +45,9 @@ class SqlRepository[T]:
         values = {k: row[k] for k in self._names}
         for k in self._encrypted:
             if values[k] is not None:
+                values[k] = self._cipher.decrypt(values[k])
+        for k in self._sealed:
+            if isinstance(values[k], str):
                 values[k] = self._cipher.decrypt(values[k])
         for (entity, name), enum in _ENUMS.items():
             if entity is self._entity:
@@ -140,6 +146,8 @@ class SqlUnitOfWork:
         self.api_keys = repo(t.api_keys, m.ApiKey)
         self.audit_logs = repo(t.audit_logs, m.AuditLog)
         self.memories = repo(t.memories, m.Memory)
+        self.memory_off = repo(t.memory_off, m.MemoryOff)
+        self.audit_copied = repo(t.audit_copied, m.AuditCopied)
         self.run_vectors = repo(t.run_vectors, m.RunVector)
         self.spent_tokens = repo(t.spent_tokens, m.SpentTokens)
         self.images = repo(t.images, m.Image)
@@ -175,17 +183,21 @@ class SqlUnitOfWork:
     async def runs_without_vector(self, model: str, limit: int) -> list[m.Run]:
         r, v = t.runs.c, t.run_vectors.c
         has = sa.exists().where(v.run_id == r.id, v.model == model)
+        off = sa.exists().where(t.memory_off.c.id == r.user_id)
         query = (
             sa.select(t.runs)
-            .where(r.status == m.RunStatus.SUCCEEDED, ~r.ephemeral, ~has)
+            .where(r.status == m.RunStatus.SUCCEEDED, ~r.ephemeral, ~has, ~off)
             .order_by(r.created_at.desc())
             .limit(limit)
         )
         return self.runs.loaded((await self._conn.execute(query)).mappings())
 
-    async def last_audit(self) -> m.AuditLog | None:
-        found = await self.audit_logs.find(limit=1, order_by="seq")
+    async def last_audit(self, chain: int) -> m.AuditLog | None:
+        found = await self.audit_logs.find(limit=1, order_by="seq", chain=chain)
         return found[0] if found else None
+
+    async def audit_chains(self) -> list[int]:
+        return sorted((await self._conn.execute(sa.select(t.audit_logs.c.chain).distinct())).scalars())
 
     async def newest_live(self) -> dict[str, int]:
         c = t.live_config.c
@@ -194,11 +206,17 @@ class SqlUnitOfWork:
 
     async def tokens_since(self, user_id: str, since: datetime) -> int:
         c = t.runs.c
-        used = [
-            sa.func.coalesce(sa.func.sum(c.usage[key].as_integer()), 0)
-            for key in ("input_tokens", "output_tokens")
-        ]
-        query = sa.select(used[0] + used[1]).where(c.user_id == user_id, c.created_at >= since)
+        given, written = (
+            sa.func.coalesce(c.usage[key].as_integer(), 0) for key in ("input_tokens", "output_tokens")
+        )
+        used = given + written
+        aside = sa.and_(
+            c.finished_at.is_(None), c.token_limit > used
+        )  # not used yet, but nobody else may have it
+        counted = sa.case((aside, c.token_limit), else_=used)
+        query = sa.select(sa.func.coalesce(sa.func.sum(counted), 0)).where(
+            c.user_id == user_id, c.created_at >= since
+        )
         d = t.spent_tokens.c
         deleted = sa.select(sa.func.coalesce(sa.func.sum(d.tokens), 0)).where(
             d.user_id == user_id, d.created_at >= since

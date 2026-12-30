@@ -9,6 +9,7 @@ import time
 from collections import OrderedDict
 from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable
 from contextlib import AbstractContextManager
+from datetime import datetime
 from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
@@ -38,36 +39,41 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models import Model
 from pydantic_ai.output import ToolOutput
-from pydantic_ai.usage import UsageLimits
+from pydantic_ai.usage import RunUsage, UsageLimits
 from pydantic_ai_harness.sub_agents import SubAgent, SubAgents, delegated_requests, delegated_results
 
 from wallet_assistant.adapters.llm.factory import build_model
 from wallet_assistant.adapters.persistence.checkpoints import Checkpoint
 from wallet_assistant.agent_runtime import trace
 from wallet_assistant.agent_runtime.approvals import SHELL, Approvals
+from wallet_assistant.agent_runtime.budget import budget_of, current_budget
 from wallet_assistant.agent_runtime.config import AgentConfig, FilePermission
 from wallet_assistant.agent_runtime.context import ContextBuilder
 from wallet_assistant.agent_runtime.forwarding import current_run
 from wallet_assistant.agent_runtime.guards import Guards, RunGuard, current_guard
 from wallet_assistant.agent_runtime.harness import DELEGATE, Asks, Harness, Report, reads_strangers
 from wallet_assistant.agent_runtime.images import Images, current_images, refuse_hidden
-from wallet_assistant.agent_runtime.model import current_vault, guarded
+from wallet_assistant.agent_runtime.model import current_vault, guarded, kept_reasoning
+from wallet_assistant.agent_runtime.parallel import current_slots, slots
 from wallet_assistant.agent_runtime.state import FileStore, StepStore
 from wallet_assistant.agent_runtime.steps import (
     PausedSubagents,
     Place,
     ResumableAgent,
+    ScriptedAgent,
+    StepDone,
     current_place,
     dump,
     restore,
     save_steps,
 )
+from wallet_assistant.agent_runtime.steps import one_step as stop_after_step
 from wallet_assistant.agent_runtime.tools.base import AgentDeps, Registry
 from wallet_assistant.application.ports import Decisions, PendingAction, RunContext, RunEvent, RunProbe
 from wallet_assistant.config.settings import Settings
-from wallet_assistant.domain.errors import ValidationFailed
+from wallet_assistant.domain.errors import QuotaExceeded, ValidationFailed
 from wallet_assistant.domain.models import ASK_USER, Run, new_id
-from wallet_assistant.domain.pii import PiiVault
+from wallet_assistant.domain.pii import Find, PiiVault
 
 _REQUESTS = TypeAdapter(DeferredToolRequests)
 
@@ -114,6 +120,9 @@ def _close(messages: list[ModelMessage], answer: Callable[[ModelResponse, ToolCa
 def _run_of(message: ModelMessage) -> str:
     """Every start and resume needs an id of its own; it begins with the id of our run."""
     return (message.run_id or "").split("/")[0]
+
+
+GENERAL = "Handles a long or complex side task on its own and returns only the result."
 
 
 async def _listen(ctx: AgentContext[AgentDeps], events: AsyncIterable[Any], source: str = "main") -> None:
@@ -179,6 +188,7 @@ class PydanticAgentRuntime:
         self._trace, self._instrumentation, self._sandbox = trace, instrumentation, sandbox
         self._guards, self._load_image = guards, load_image
         self.mcp: Any = {}  # the MCP servers, for what users do with them
+        self.names: Find | None = None  # looks for names before a text is masked
         self._harness = Harness(settings, tools, context, files, sandbox, skills)
         self._agents: OrderedDict[str, Agent[AgentDeps, Any]] = OrderedDict()
 
@@ -260,7 +270,10 @@ class PydanticAgentRuntime:
             raise ValidationFailed(f"llm.models has no '{missing[0]}' any more")
         chosen = [self._s.llm.models[name] for name in names]
         return guarded(
-            [(build_model(m, config.temperature, thinking), masking and m.is_external) for m in chosen],
+            [
+                (build_model(m, config.temperature, thinking), masking and m.is_external, m.keep_reasoning)
+                for m in chosen
+            ],
             chosen[0].max_retries,
             self._s.retries.model,
         )
@@ -310,6 +323,7 @@ class PydanticAgentRuntime:
             *extra: Any,
             uses: Model = model,
             skills: list[str] | None = None,
+            scripted: bool = False,
         ) -> Agent[AgentDeps, Any]:
             main = name == "assistant"
             schema = config.response_schema if main else None
@@ -325,12 +339,12 @@ class PydanticAgentRuntime:
                 uses,
                 name=name,
                 deps_type=AgentDeps,
-                output_type=[answer, DeferredToolRequests],
+                output_type=answer if scripted else [answer, DeferredToolRequests],
                 instructions=self._harness.instructions(config, prompt, skills or []),
                 toolsets=[FunctionToolset(tools)],
                 retries=config.max_model_calls,  # a wrong call goes back to the model; the call limit ends it
                 capabilities=[
-                    Report("main" if main else "subagent"), save_steps(self._store), *self._instrumentation, *own, *extra
+                    Report("main" if main else "subagent"), *([] if scripted else [save_steps(self._store)]), *self._instrumentation, *own, *extra
                 ],
             )  # fmt: skip
 
@@ -344,8 +358,7 @@ class PydanticAgentRuntime:
                 (s.description, make(s.name, s.system_prompt, tools, uses=uses, skills=s.skills))
             )
         if config.general_purpose_subagent:
-            about = "Handles a long or complex side task on its own and returns only the result."
-            subagents.append((about, make("general-purpose", config.system_prompt, pick(config.tools))))
+            subagents.append((GENERAL, make("general-purpose", config.system_prompt, pick(config.tools))))
         delegation = SubAgents(
             agents=[
                 SubAgent(
@@ -362,7 +375,50 @@ class PydanticAgentRuntime:
             deferred_state_store=PausedSubagents(self._store),
             event_stream_handler=_listen_to_subagent,
         )
-        extra = [delegation] if subagents else []
+        extra: list[Any] = [delegation] if subagents else []
+        if config.delegation_scripts and subagents:
+            from pydantic_ai_harness.dynamic_workflow import DynamicWorkflow, WorkflowAgent
+
+            def quiet(names: list[str]) -> list[Any]:
+                return pick([n for n in names if not asks(n, None, strangers)])
+
+            team = [
+                (
+                    s.description,
+                    make(
+                        s.name,
+                        s.system_prompt,
+                        quiet(s.tools),
+                        uses=self._model(config, s.model) if s.model else model,
+                        skills=s.skills,
+                        scripted=True,
+                    ),
+                )
+                for s in config.subagents
+            ]
+            if config.general_purpose_subagent:
+                team.append(
+                    (
+                        GENERAL,
+                        make("general-purpose", config.system_prompt, quiet(config.tools), scripted=True),
+                    )
+                )
+            extra.append(
+                DynamicWorkflow(
+                    agents=[
+                        WorkflowAgent(
+                            ScriptedAgent(a, _listen_to_subagent),
+                            name=str(a.name).replace("-", "_"),
+                            description=about,
+                        )
+                        for about, a in team
+                    ],
+                    max_agent_calls=config.max_delegations,
+                    forward_usage=False,
+                    sub_agent_usage_limits=self._limits(config),
+                    resource_limits={"max_duration_seconds": self._s.agents.code_seconds},
+                )
+            )
         return make("assistant", config.system_prompt, pick(config.tools), *extra, skills=config.skills)
 
     # --- execution ---
@@ -376,14 +432,29 @@ class PydanticAgentRuntime:
             (t for m in reversed(messages) if isinstance(m, ModelResponse) and _run_of(m) == run.id and (t := _text(m, schema))),
             None,
         )  # fmt: skip
-        return RunProbe(True, not self._next(saved, messages, schema), self._pending(saved), output)
+        after = self._next(saved, messages, schema)
+        calls = (
+            ", ".join(c.tool_name for c in messages[-1].tool_calls)
+            if isinstance(messages[-1], ModelResponse)
+            else ""
+        )
+        return RunProbe(
+            True, not after, self._pending(saved), output, f"tools: {calls}" if calls else "".join(after)
+        )
 
     async def execute(
-        self, run: Run, config: dict[str, Any], ctx: RunContext, decisions: Decisions | None, resume: bool
+        self,
+        run: Run,
+        config: dict[str, Any],
+        ctx: RunContext,
+        decisions: Decisions | None,
+        resume: bool,
+        one_step: bool = False,
     ) -> AsyncIterator[RunEvent]:
         saved = await self._store.latest(run.thread_id)
         refuse_hidden(self._s, config.get("model"), run.input)
         guard = RunGuard(self._guards, ctx, config.get("guards", ())) if self._guards else None
+        budget = budget_of(run)
         messages, results = restore(saved.messages) if saved else [], None
         if saved and decisions:
             results = self._results(saved, decisions)
@@ -393,16 +464,22 @@ class PydanticAgentRuntime:
         schema = config.get("response_schema")
 
         async def work() -> None:
-            current_vault.set(PiiVault())
+            current_vault.set(PiiVault(self.names))
             current_images.set(Images(lambda id: self._load_image(run.user_id, id), self._s))
             current_run.set(ctx)
             current_guard.set(guard)
+            current_budget.set(budget)
+            current_slots.set(
+                slots(config.get("max_parallel_delegations") or self._s.agents.max_parallel_delegations)
+            )
+            kept_reasoning.set({})
             trace.report.set(events.put_nowait)
             if guard:
                 guard.report = events.put_nowait
             if self._s.features.playground or self._s.features.debug:
                 trace.current.set(events.put_nowait)
             current_place.set(Place(run.thread_id, run.id))
+            stop_after_step.set(one_step)
             if not resume and not (saved and decisions):
                 for i, m in enumerate(run.input):
                     text = (
@@ -411,6 +488,7 @@ class PydanticAgentRuntime:
                         else m["content"]
                     )
                     messages.append(self._incoming(run.id, i, {**m, "content": text}))
+            asked = sum(isinstance(m, ModelResponse) and _run_of(m) == run.id for m in messages)
             with self._trace(run):
                 result = await self._agent(config, run.ephemeral).run(
                     message_history=messages,
@@ -419,6 +497,9 @@ class PydanticAgentRuntime:
                         ctx, events.put_nowait, output_tools=frozenset([schema["title"]] if schema else [])
                     ),
                     usage_limits=self._limits(AgentConfig.model_validate(config)),
+                    usage=RunUsage(
+                        requests=asked
+                    ),  # the limit is for the whole answer, however often it is taken up
                     run_id=f"{run.id}/{new_id()}",
                     conversation_id=run.thread_id,
                     event_stream_handler=_listen,
@@ -434,7 +515,14 @@ class PydanticAgentRuntime:
         try:
             while (event := await events.get()) is not None:
                 yield event
-            await task
+            try:
+                await task
+            except StepDone:
+                return
+            except Exception:
+                if budget and budget.spent:  # the framework may have wrapped it in an error of its own
+                    raise QuotaExceeded("the token limit of this answer is reached") from None
+                raise
         finally:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -573,6 +661,9 @@ class PydanticAgentRuntime:
         owner = self._files.of_user(user_id)
         found = {p: await self._files.read(owner, p) for p in await self._files.paths(owner) if p[-1] != "/"}
         return {p: data.decode(errors="replace") for p, data in found.items() if data is not None}
+
+    async def purge_files(self, before: datetime) -> int:
+        return await self._files.purge(before)
 
     async def delete_files(self, user_id: str) -> int:
         return await self._files.delete(self._files.of_user(user_id))

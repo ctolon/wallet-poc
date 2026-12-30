@@ -97,6 +97,46 @@ The model decides when to save, the code decides what may be saved. `agents.refu
 
 Notes belong to the user, not to the agent: every agent with these tools reads and writes the same ones. That is what you want for "prefers short answers". For facts that only one agent should know, give the others no memory tools, or write [a memory of your own](how-to/add-a-memory.md#a-memory-of-your-own).
 
+### Episodes and procedures
+
+Two more kinds of notes, both off:
+
+| Kind | Tool | Holds | When there are too many |
+|---|---|---|---|
+| `fact` | `save_memory` | What the user prefers. Always there | `agents.max_memories`, 100; then nothing more is saved |
+| `episode` | `save_episode` | How a piece of work ended: what was wanted, done and found | `agents.max_episodes`, 20; the oldest goes |
+| `procedure` | `save_procedure` | How this user wants a certain task done, step by step | `agents.max_procedures`, 20; then nothing more is saved |
+
+```yaml
+agents: { memory_kinds: [episode, procedure] }
+```
+
+Then give the agent the tools `save_episode` and `save_procedure`. `forget_memory` removes all kinds. All notes are in every request, so the two limits are also a limit on tokens: 20 episodes of 1500 characters are about 7500 tokens.
+
+- Use episodes when work goes on over several conversations. For "what did we say about ...", [earlier conversations](#earlier-conversations) are enough and cost nothing until they are asked for.
+- A procedure of one user is not a skill: a skill is written by you and holds for everybody.
+- A procedure steers later answers, so a stranger's text must not become one. The tool says so, but a model can be talked into things: with `hitl.untrusted`, the user is asked before any note is saved once the conversation has read text of strangers. See [security.md](security.md#approval-policy).
+
+### How long they stay
+
+```yaml
+retention:
+  note_days: { episode: 90 } # facts and procedures stay
+  memory_file_days: 365 # files under /memories/ that nobody has changed for a year
+```
+
+Without these settings notes and files stay until somebody deletes them. The periodic job `retention` applies them.
+
+### Users who want no memory
+
+With `agents.users_switch_memory: true` a user can switch it off and on:
+
+```bash
+curl -X PUT localhost:8000/v1/memories/settings -H "$KEY" -H "$USER_ID" -H "Content-Type: application/json" -d '{"on": false}'
+```
+
+`GET` on the same address says what holds. While it is off, agents get no notes, no `/memories/` and none of the tools that save notes or search earlier conversations, from the next answer on, and answers are not embedded for the search by meaning. The conversation itself works as before. What was saved stays, unread: `DELETE /v1/memories` removes the notes.
+
 ## Memory files
 
 With `files: persistent` the agent has a folder `/memories/` for each user, beside its scratch files. There can be any number of files in it.
@@ -172,7 +212,7 @@ agents: { recall_min_score: 0.3 }
 |---|---|---|---|---|
 | Encrypted | yes | yes | yes | yes, they are the conversations |
 | In `/v1/privacy/export` | yes | yes | yes | yes |
-| Deleted by | `DELETE /v1/threads/{id}`, `retention.conversation_days`, erase | `DELETE /v1/memories/{id}`, erase | the agent, erase | as conversations |
+| Deleted by | `DELETE /v1/threads/{id}`, `retention.conversation_days`, erase | `DELETE /v1/memories/{id}`, `retention.note_days`, erase | the agent, `retention.memory_file_days`, erase | as conversations |
 | Limit | `summarize_at_tokens` | `agents.max_memories` | none; ask for short files | `agents.recall_runs` |
 
 One-off conversations cannot be searched later.

@@ -1,0 +1,5 @@
+# Limits for what one user can spend.
+quota: { tokens_per_day: 500000, tokens_per_run: 100000 }
+rate_limit: { requests_per_minute: 60, runs_per_minute: 10, concurrent_streams: 3 }
+runs: { max_input_chars: 8000 }
+agents: { max_parallel_delegations: 1 }

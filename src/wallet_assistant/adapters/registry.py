@@ -12,6 +12,11 @@ ADAPTERS: dict[str, dict[str, str]] = {
         "database": "keys.database:DatabaseKeys",
         "mongodb": "keys.mongodb:MongoKeys",
     },
+    "audit": {
+        "s3": "audit.s3:S3Audit",
+        "postgres": "audit.postgres:PostgresAudit",
+        "kafka": "audit.kafka:KafkaAudit",
+    },
     "queue": {
         "nats": "queue.nats:NatsQueue",
         "postgres": "queue.postgres:PostgresQueue",
@@ -73,7 +78,7 @@ ADAPTERS: dict[str, dict[str, str]] = {
 def load(port: str, backend: str) -> Any:
     if backend not in ADAPTERS[port]:
         raise RuntimeError(
-            f"{port} backend '{backend}' is not part of this project; there is: {', '.join(ADAPTERS[port])}"
+            f"{port} backend '{backend}' is not part of this project; there is: {', '.join(ADAPTERS[port]) or 'none'}"
         )
     module, _, name = ADAPTERS[port][backend].partition(":")
     with needs(f"{port} backend '{backend}'", backend):

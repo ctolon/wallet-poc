@@ -2264,6 +2264,67 @@
     }
    }
   },
+  "/v1/memories/settings": {
+   "get": {
+    "tags": [
+     "memory"
+    ],
+    "summary": "Memory Settings",
+    "operationId": "memory_settings_v1_memories_settings_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MemorySwitch"
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "memory"
+    ],
+    "summary": "Switch Memory",
+    "description": "Switch the memory of this user off or on, if `agents.users_switch_memory` allows it. What is saved stays until it is deleted.",
+    "operationId": "switch_memory_v1_memories_settings_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MemorySwitch"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MemorySwitch"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/v1/memories/{memory_id}": {
    "delete": {
     "tags": [
@@ -3519,6 +3580,134 @@
       "content": {
        "application/json": {
         "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/responses": {
+   "post": {
+    "tags": [
+     "openai"
+    ],
+    "summary": "Create Response",
+    "description": "Stored unless `store` is false; go on with `previous_response_id` or `conversation`. A call that waits for the user comes\nback as `mcp_approval_request`, a question or a tool of the client as `function_call`. Send the answers as `input`, with\n`previous_response_id`: the same response then goes on.",
+    "operationId": "create_response_v1_responses_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ResponseCreate"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/responses/{response_id}": {
+   "get": {
+    "tags": [
+     "openai"
+    ],
+    "summary": "Get Response",
+    "operationId": "get_response_v1_responses__response_id__get",
+    "parameters": [
+     {
+      "name": "response_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Response Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Get Response V1 Responses  Response Id  Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/responses/{response_id}/cancel": {
+   "post": {
+    "tags": [
+     "openai"
+    ],
+    "summary": "Cancel Response",
+    "operationId": "cancel_response_v1_responses__response_id__cancel_post",
+    "parameters": [
+     {
+      "name": "response_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Response Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Cancel Response V1 Responses  Response Id  Cancel Post"
+        }
        }
       }
      },
@@ -4990,7 +5179,7 @@
       },
       "type": "array",
       "title": "Allowed Decisions",
-      "description": "`answer` for a question of the agent (tool `ask_user`), with the text in `message`"
+      "description": "`answer` for a question of the agent (tool `ask_user`) and for a tool that the client runs, with the text or the result in `message`"
      },
      "status": {
       "$ref": "#/components/schemas/ApprovalStatus"
@@ -6675,6 +6864,11 @@
       "type": "string",
       "title": "Id"
      },
+     "kind": {
+      "type": "string",
+      "title": "Kind",
+      "description": "fact, episode or procedure"
+     },
      "text": {
       "type": "string",
       "title": "Text"
@@ -6688,10 +6882,26 @@
     "type": "object",
     "required": [
      "id",
+     "kind",
      "text",
      "created_at"
     ],
     "title": "MemoryOut"
+   },
+   "MemorySwitch": {
+    "properties": {
+     "on": {
+      "type": "boolean",
+      "title": "On",
+      "description": "false: agents neither read nor write notes, files under /memories/ and earlier conversations"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "on"
+    ],
+    "title": "MemorySwitch"
    },
    "Message": {
     "properties": {
@@ -7183,6 +7393,127 @@
      "documents"
     ],
     "title": "Reindexed"
+   },
+   "ResponseCreate": {
+    "properties": {
+     "model": {
+      "type": "string",
+      "title": "Model"
+     },
+     "input": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "items": {
+         "additionalProperties": true,
+         "type": "object"
+        },
+        "type": "array"
+       }
+      ],
+      "title": "Input"
+     },
+     "instructions": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Instructions"
+     },
+     "previous_response_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Previous Response Id"
+     },
+     "conversation": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Conversation"
+     },
+     "store": {
+      "type": "boolean",
+      "title": "Store",
+      "default": true
+     },
+     "background": {
+      "type": "boolean",
+      "title": "Background",
+      "default": false
+     },
+     "stream": {
+      "type": "boolean",
+      "title": "Stream",
+      "default": false
+     },
+     "tools": {
+      "anyOf": [
+       {
+        "items": {
+         "additionalProperties": true,
+         "type": "object"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tools"
+     },
+     "text": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Text"
+     },
+     "metadata": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Metadata"
+     }
+    },
+    "type": "object",
+    "required": [
+     "model",
+     "input"
+    ],
+    "title": "ResponseCreate",
+    "description": "The supported part of OpenAI's request. Unknown sampling options are accepted and ignored."
    },
    "Resume": {
     "properties": {
@@ -7802,6 +8133,11 @@
       ],
       "title": "Last Error"
      },
+     "confirmed_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Confirmed At"
+     },
      "created_at": {
       "type": "string",
       "format": "date-time",
@@ -7819,6 +8155,7 @@
      "enabled",
      "last_run_id",
      "last_error",
+     "confirmed_at",
      "created_at"
     ],
     "title": "ScheduleOut"

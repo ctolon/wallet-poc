@@ -15,8 +15,17 @@ from tests.integration.test_runs import messenger, resume, sent, start_send
 from wallet_assistant.adapters.llm.fake import ScriptedChatModel
 from wallet_assistant.application import actions
 from wallet_assistant.application.ports import RunContext
-from wallet_assistant.domain.errors import OutcomeUnknown, Unavailable
-from wallet_assistant.domain.models import Run, RunStatus, ToolExecution, args_hash, new_id, now
+from wallet_assistant.domain.errors import OutcomeUnknown, QuotaExceeded, Unavailable
+from wallet_assistant.domain.models import (
+    Principal,
+    Run,
+    RunStatus,
+    Scope,
+    ToolExecution,
+    args_hash,
+    new_id,
+    now,
+)
 
 ARGS = {"to": "a", "text": "b"}
 
@@ -438,6 +447,34 @@ async def test_daily_token_quota(make_settings: Any, user: str) -> None:
             ).status_code == 204
         r = await api.http.post("/v1/agents/assistant/invoke", headers=api.as_(user), json={"input": "x"})
         assert r.status_code == 429  # deleting the conversation gives nothing back
+
+
+async def test_runs_at_the_same_time_cannot_pass_the_quota_together(make_settings: Any, user: str) -> None:
+    async with running(
+        make_settings(quota={"tokens_per_day": 1000, "tokens_per_run": 400}), worker=False
+    ) as api:
+        who = Principal(user, "user", frozenset({Scope.CHAT}), user)
+
+        async def start() -> Run | None:
+            try:
+                return await api.c.runs.create(who, "assistant", [{"role": "user", "content": "hello"}])
+            except QuotaExceeded:
+                return None
+
+        made = [r for r in await asyncio.gather(*(start() for _ in range(6))) if r]
+        assert sorted(r.token_limit or 0 for r in made) == [
+            200,
+            400,
+            400,
+        ]  # together the day, and not a token more
+        await api.c.runs.cancel(who, made[0].id)  # what was not used is free again
+        assert await start()
+
+
+async def test_a_run_ends_at_its_token_limit(make_settings: Any, user: str) -> None:
+    async with running(make_settings(quota={"tokens_per_run": 1}), worker=False) as api:
+        run = await api.ask(api.as_(user), "hello")
+        assert run["status"] == "failed" and run["error"]["code"] == "quota_exceeded"
 
 
 async def test_a_death_between_the_answer_and_its_checkpoint_loses_nothing(

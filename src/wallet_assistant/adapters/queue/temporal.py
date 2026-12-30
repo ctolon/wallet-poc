@@ -1,8 +1,9 @@
 """Jobs as Temporal workflows.
 
-Each job is one workflow with one activity, which lasts as long as the work itself. Temporal shows every run with its
-attempts, and starts the activity again when a worker dies. Only identifiers reach Temporal: the conversation stays in
-the encrypted checkpoints, and a repeated activity continues after the last finished step.
+Each job is one workflow. With `temporal_mode: job` it has one activity, which lasts as long as the work itself; with `steps`
+it calls for the job again as long as steps follow. Temporal shows every run with its attempts, and starts an activity again
+when a worker dies. Only identifiers and names of tools reach Temporal: the conversation stays in the encrypted checkpoints,
+and a repeated activity continues after the last finished step.
 """
 
 from __future__ import annotations
@@ -29,9 +30,19 @@ HEARTBEAT_SECONDS = 5
 class JobWorkflow:
     @workflow.run
     async def run(self, kind: str, ref_id: str, job_id: str, attempts: int, lost_after: int) -> None:
-        await workflow.execute_activity(
+        after = await self._handle(kind, ref_id, job_id, attempts, lost_after, f"{kind} {ref_id}")
+        while after:  # a step is done and more follow
+            if workflow.info().is_continue_as_new_suggested():
+                workflow.continue_as_new(args=[kind, ref_id, job_id, attempts, lost_after])
+            after = await self._handle(kind, ref_id, job_id, attempts, lost_after, after)
+
+    async def _handle(
+        self, kind: str, ref_id: str, job_id: str, attempts: int, lost_after: int, summary: str
+    ) -> str | None:
+        return await workflow.execute_activity(
             "handle_job",
             args=[kind, ref_id, job_id],
+            result_type=str | None,  # type: ignore[arg-type]
             start_to_close_timeout=timedelta(days=1),  # the application has its own, shorter limit for a run
             heartbeat_timeout=timedelta(seconds=lost_after),
             retry_policy=RetryPolicy(
@@ -39,17 +50,18 @@ class JobWorkflow:
                 maximum_interval=timedelta(seconds=30),
                 maximum_attempts=attempts,
             ),
-            summary=f"{kind} {ref_id}",
+            summary=summary,
         )
 
 
 def _activity(handler: JobHandler) -> Callable[..., Any]:
     @activity.defn(name="handle_job")
-    async def handle_job(kind: str, ref_id: str, job_id: str) -> None:
-        async def work() -> None:
-            if (running := await handler(Job(kind, ref_id, job_id))) is not None:
-                # Shielded: a worker that stops lets its runs finish, see Worker.run.
-                await asyncio.shield(running)
+    async def handle_job(kind: str, ref_id: str, job_id: str) -> str | None:
+        async def work() -> str | None:
+            if (running := await handler(Job(kind, ref_id, job_id))) is None:
+                return None
+            # Shielded: a worker that stops lets its runs finish, see Worker.run.
+            return await asyncio.shield(running) or None
 
         task = asyncio.create_task(work())
         try:
@@ -58,7 +70,7 @@ def _activity(handler: JobHandler) -> Callable[..., Any]:
                 await asyncio.wait({task}, timeout=HEARTBEAT_SECONDS)
         finally:
             task.cancel()
-        await task
+        return await task
 
     return handle_job
 

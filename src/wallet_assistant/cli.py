@@ -65,12 +65,30 @@ def local(skills: bool = False, mcp: bool = False) -> Settings:
     return s.model_copy(update={**memory, "features": s.features.model_copy(update=off)})
 
 
+def _create(connection: Any) -> None:
+    """The tables in a SQLite file, which must not be from an earlier version: there is no upgrade for one."""
+    from sqlalchemy import inspect
+
+    from wallet_assistant.adapters.persistence.tables import metadata
+
+    metadata.create_all(connection)
+    seen = inspect(connection)
+    if gone := [
+        f"{t.name}.{c}"
+        for t in metadata.sorted_tables
+        for c in sorted({c.name for c in t.columns} - {c["name"] for c in seen.get_columns(t.name)})
+    ]:
+        file = connection.engine.url.database
+        sys.exit(
+            f"{file} was made by an earlier version and has no {', '.join(gone)}. A SQLite file is not upgraded: move it away, or name another one"
+        )
+
+
 async def migrate(url: str | None = None) -> None:
     from alembic import command
     from alembic.config import Config
 
     from wallet_assistant.adapters.persistence.dialect import beside, is_sqlite, make_engine
-    from wallet_assistant.adapters.persistence.tables import metadata
     from wallet_assistant.adapters.secrets.providers import resolve_secrets
 
     url = url or (await resolve_secrets(get_settings())).database.url.get_secret_value()
@@ -80,7 +98,7 @@ async def migrate(url: str | None = None) -> None:
         for file in (url, beside(url)):
             engine = make_engine(file, 1)
             async with engine.begin() as c:
-                await c.run_sync(metadata.create_all)
+                await c.run_sync(_create)
             await engine.dispose()
         return
     config = Config()
@@ -246,6 +264,11 @@ async def rotate_key() -> None:
         storage = c.knowledge.storage if s.features.rag and s.storage.encrypt else None
         async for place, count in rotate(c.settings, c.engine, cipher, storage):
             print(f"{count:8} {place}", flush=True)
+    if s.features.rag and s.knowledge.encrypt_passages:
+        print(
+            "passages in the vector store keep the key they have until their knowledge base is indexed again (.../reindex); do not remove the old key before that"
+        )
+        return
     print("everything has the current key; the old ones are only needed for backups")
 
 
