@@ -1,6 +1,6 @@
 FROM ghcr.io/astral-sh/uv:0.12 AS uv
 
-FROM python:3.14-slim AS build
+FROM python:3.15-slim AS build
 COPY --from=uv /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
@@ -11,7 +11,7 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev $EXTRAS 
 COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev $EXTRAS --no-editable
 
-FROM python:3.14-slim
+FROM python:3.15-slim
 ARG APP_UID=10001
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* # current system packages
 RUN useradd --uid $APP_UID --no-create-home app && mkdir -p /data/files && chown app /data/files
