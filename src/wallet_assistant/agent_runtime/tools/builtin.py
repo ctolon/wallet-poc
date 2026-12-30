@@ -80,8 +80,12 @@ def register_memory(tools: Registry, uow_factory: UowFactory, most: int, recall:
         return "Forgotten."
 
     @tools.add()
-    async def search_conversations(ctx: Context, query: str) -> str:
-        """Search the user's earlier conversations with you, when they refer to one or an earlier answer would help."""
+    async def search_conversations(ctx: Context, query: str = "") -> str:
+        """Search the user's earlier conversations with you, when they refer to one or an earlier answer would help.
+
+        `query` is matched word by word. Leave it empty for the newest exchanges, newest first, such as when the user
+        asks what they asked last. This conversation is not among them: you see it already.
+        """
         run = ctx.deps.run
         return to_json(
             await recall.search(run.user_id, query, run.thread_id) or {"message": "nothing was found"}

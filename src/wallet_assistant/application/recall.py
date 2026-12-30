@@ -38,7 +38,7 @@ class RecallService:
         self._uow, self._newest = uow, newest
 
     async def search(self, user_id: str, query: str, besides: str, limit: int = 5) -> list[dict[str, Any]]:
-        """The best matching exchanges outside of the conversation `besides`, ranked with BM25."""
+        """The best matching exchanges outside of the conversation `besides`, ranked with BM25; the newest without a query."""
         async with self._uow() as uow:
             found = await uow.runs.find(
                 limit=self._newest, user_id=user_id, status=RunStatus.SUCCEEDED, ephemeral=False
@@ -68,7 +68,7 @@ class RecallService:
                 "assistant": _extract(runs[n].output or "", wanted),
             }
             for points, n in ranked[:limit]
-            if points > 0
+            if points > 0 or not wanted
         ]
 
     async def read(self, user_id: str, thread_id: str, most: int = 12_000) -> list[dict[str, Any]]:
