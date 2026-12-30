@@ -1,0 +1,23 @@
+# deploy/init.sh writes this to deploy/secrets/opensandbox.toml with a key of its own.
+[server]
+host = "0.0.0.0"
+port = 8080
+api_key = "@KEY@"
+
+[runtime]
+type = "docker" # or kubernetes
+execd_image = "opensandbox/execd:release-1.3.1"
+
+# Stronger than containers; needs the runtime installed in Docker:
+# [secure_runtime]
+# type = "gvisor" # or kata
+# docker_runtime = "runsc" # or kata-runtime
+
+[egress]
+image = "opensandbox/egress:release-1.3.1"
+mode = "dns+nft"
+
+[docker]
+network_mode = "bridge"
+host_ip = "host.docker.internal"
+publish_host = "@BRIDGE@" # sandboxes are not reachable from other machines

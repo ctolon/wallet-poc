@@ -1,0 +1,9 @@
+# `make dev`: what is different from deploy/config.yaml. One process, SQLite and folders, nothing else to start.
+# Everything is kept in data/dev; `/data/dev` stands for that folder. Delete it to begin again.
+
+# The database is data/dev/wallet_assistant.db. Conversations, their checkpoints and the notes about users are in there and in the file beside it.
+queue: { backend: sqlite, path: /data/dev }
+eventbus: { backend: sqlite, path: /data/dev }
+rate_limit: { backend: memory }
+vector: { backend: sqlite, path: /data/dev/vectors }
+storage: { backend: filesystem, path: /data/dev/files }

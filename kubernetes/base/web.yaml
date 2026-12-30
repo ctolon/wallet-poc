@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  annotations: { argocd.argoproj.io/sync-wave: "2" } # after the migration
+spec:
+  # No `replicas`: the HorizontalPodAutoscaler of production sets them.
+  revisionHistoryLimit: 5
+  selector: { matchLabels: { app: web } }
+  strategy: { rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  template:
+    metadata: { labels: { app: web } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, seccompProfile: { type: RuntimeDefault } }
+      topologySpreadConstraints:
+        - { maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: { matchLabels: { app: web } } }
+      containers:
+        - name: web
+          image: wallet-assistant-web
+          imagePullPolicy: IfNotPresent
+          envFrom: [{ configMapRef: { name: web-settings } }]
+          env:
+            - { name: API_KEY_FILE, value: /run/secrets/web/web_api_key }
+            - { name: SESSION_SECRET_FILE, value: /run/secrets/web/web_session_secret }
+            - { name: OIDC_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: app-env, key: OIDC_CLIENT_SECRET, optional: true } } }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 1Gi } }
+          ports: [{ name: http, containerPort: 3000 }]
+          startupProbe: { httpGet: { path: /api/health, port: http }, periodSeconds: 3, timeoutSeconds: 5, failureThreshold: 40 }
+          readinessProbe: { httpGet: { path: /api/health, port: http }, periodSeconds: 5, timeoutSeconds: 3 }
+          livenessProbe: { httpGet: { path: /api/health, port: http }, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 6 }
+          lifecycle: { preStop: { sleep: { seconds: 5 } } }
+          volumeMounts:
+            - { name: secrets, mountPath: /run/secrets/web, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: secrets # only its own
+          secret: { secretName: app-secrets, items: [{ key: web_api_key, path: web_api_key }, { key: web_session_secret, path: web_session_secret }] }
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: web }
+spec:
+  selector: { app: web }
+  ports: [{ name: http, port: 3000, targetPort: http }]

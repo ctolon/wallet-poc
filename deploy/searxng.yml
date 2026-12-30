@@ -1,0 +1,16 @@
+# Free web search without an account. All settings: https://docs.searxng.org/admin/settings/
+use_default_settings: true
+general:
+  instance_name: search
+search:
+  formats: [html, json] # the application reads JSON
+server:
+  limiter: false # only the application can reach it
+  public_instance: false
+outgoing:
+  request_timeout: 6.0
+engines: # search engines slow down or refuse a server now and then, so ask several
+  - { name: bing, disabled: false }
+  - { name: mojeek, disabled: false }
+  - { name: startpage, disabled: false }
+  - { name: wikipedia, disabled: false }

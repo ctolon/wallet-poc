@@ -1,0 +1,790 @@
+{
+  "emma.wilson": {
+    "profile": {
+      "user": "emma.wilson",
+      "name": "Emma Wilson",
+      "email": "emma.wilson@example.com",
+      "phone": "+49 30 5550 0101",
+      "country": "DE",
+      "member_since": "2023-04-12",
+      "plan": "Premium",
+      "verification": "full",
+      "limits": {
+        "currency": "EUR",
+        "transfer_per_day": "10000.00",
+        "transfer_per_month": "50000.00",
+        "transfer_used_this_month": "1240.00",
+        "cash_withdrawal_per_day": "1000.00"
+      }
+    },
+    "accounts": [
+      {
+        "currency": "EUR",
+        "name": "Main account",
+        "available": "4826.37",
+        "pending": "38.90",
+        "iban": "DE89370400440532013000"
+      },
+      {
+        "currency": "USD",
+        "name": "Travel",
+        "available": "612.05",
+        "pending": "0.00"
+      },
+      {
+        "currency": "GBP",
+        "name": "Pounds",
+        "available": "145.00",
+        "pending": "0.00"
+      }
+    ],
+    "cards": [
+      {
+        "type": "physical",
+        "network": "Visa",
+        "last_four": "4417",
+        "expires": "2028-09",
+        "status": "active",
+        "monthly_limit": "5000.00",
+        "spent_this_month": "812.46",
+        "currency": "EUR",
+        "contactless": true
+      },
+      {
+        "type": "virtual",
+        "network": "Visa",
+        "last_four": "9032",
+        "expires": "2027-03",
+        "status": "active",
+        "monthly_limit": "500.00",
+        "spent_this_month": "59.98",
+        "currency": "EUR",
+        "online_only": true
+      }
+    ],
+    "transactions": [
+      {
+        "id": "EW-001",
+        "days_ago": 0,
+        "counterparty": "Fresh Market",
+        "category": "groceries",
+        "amount": "-38.90",
+        "currency": "EUR",
+        "status": "pending"
+      },
+      {
+        "id": "EW-002",
+        "days_ago": 1,
+        "counterparty": "Metro Transit",
+        "category": "transport",
+        "amount": "-2.90",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "EW-003",
+        "days_ago": 2,
+        "counterparty": "Lena Hoffmann",
+        "category": "transfer",
+        "amount": "-120.00",
+        "currency": "EUR",
+        "status": "completed",
+        "note": "Dinner and tickets"
+      },
+      {
+        "id": "EW-004",
+        "days_ago": 3,
+        "counterparty": "StreamBox",
+        "category": "entertainment",
+        "amount": "-14.99",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "EW-005",
+        "days_ago": 4,
+        "counterparty": "Fresh Market",
+        "category": "groceries",
+        "amount": "-62.15",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "EW-006",
+        "days_ago": 5,
+        "counterparty": "Northwind Studio",
+        "category": "income",
+        "amount": "3450.00",
+        "currency": "EUR",
+        "status": "completed",
+        "note": "Salary"
+      },
+      {
+        "id": "EW-007",
+        "days_ago": 6,
+        "counterparty": "Café Mitte",
+        "category": "eating_out",
+        "amount": "-11.40",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "EW-008",
+        "days_ago": 8,
+        "counterparty": "City Power",
+        "category": "bills",
+        "amount": "-84.20",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "EW-009",
+        "days_ago": 9,
+        "counterparty": "Trattoria Nove",
+        "category": "eating_out",
+        "amount": "-56.80",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "EW-010",
+        "days_ago": 11,
+        "counterparty": "Skyline Air",
+        "category": "travel",
+        "amount": "-218.40",
+        "currency": "USD",
+        "status": "completed"
+      },
+      {
+        "id": "EW-011",
+        "days_ago": 13,
+        "counterparty": "Bookshelf",
+        "category": "shopping",
+        "amount": "-44.99",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "EW-012",
+        "days_ago": 16,
+        "counterparty": "Fresh Market",
+        "category": "groceries",
+        "amount": "-71.32",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "EW-013",
+        "days_ago": 18,
+        "counterparty": "Central Pharmacy",
+        "category": "health",
+        "amount": "-18.75",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "EW-014",
+        "days_ago": 22,
+        "counterparty": "Rent, K. Vogel",
+        "category": "bills",
+        "amount": "-1120.00",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "EW-015",
+        "days_ago": 25,
+        "counterparty": "StreamBox",
+        "category": "entertainment",
+        "amount": "-14.99",
+        "currency": "EUR",
+        "status": "declined",
+        "note": "Card limit for online payments reached"
+      },
+      {
+        "id": "EW-016",
+        "days_ago": 33,
+        "counterparty": "Fresh Market",
+        "category": "groceries",
+        "amount": "-58.04",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "EW-017",
+        "days_ago": 35,
+        "counterparty": "Northwind Studio",
+        "category": "income",
+        "amount": "3450.00",
+        "currency": "EUR",
+        "status": "completed",
+        "note": "Salary"
+      },
+      {
+        "id": "EW-018",
+        "days_ago": 41,
+        "counterparty": "Harbor Hotel",
+        "category": "travel",
+        "amount": "-342.00",
+        "currency": "EUR",
+        "status": "completed"
+      }
+    ]
+  },
+  "liam.carter": {
+    "profile": {
+      "user": "liam.carter",
+      "name": "Liam Carter",
+      "email": "liam.carter@example.com",
+      "phone": "+353 1 555 0142",
+      "country": "IE",
+      "member_since": "2025-11-03",
+      "plan": "Standard",
+      "verification": "basic",
+      "limits": {
+        "currency": "EUR",
+        "transfer_per_day": "500.00",
+        "transfer_per_month": "1000.00",
+        "transfer_used_this_month": "310.00",
+        "cash_withdrawal_per_day": "200.00"
+      }
+    },
+    "accounts": [
+      {
+        "currency": "EUR",
+        "name": "Main account",
+        "available": "318.64",
+        "pending": "0.00",
+        "iban": "IE29AIBK93115212345678"
+      }
+    ],
+    "cards": [
+      {
+        "type": "virtual",
+        "network": "Visa",
+        "last_four": "2280",
+        "expires": "2028-11",
+        "status": "active",
+        "monthly_limit": "1000.00",
+        "spent_this_month": "264.13",
+        "currency": "EUR",
+        "online_only": true
+      }
+    ],
+    "transactions": [
+      {
+        "id": "LC-001",
+        "days_ago": 0,
+        "counterparty": "Corner Coffee",
+        "category": "eating_out",
+        "amount": "-4.60",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "LC-002",
+        "days_ago": 1,
+        "counterparty": "GameVault",
+        "category": "entertainment",
+        "amount": "-29.99",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "LC-003",
+        "days_ago": 2,
+        "counterparty": "Aoife Byrne",
+        "category": "transfer",
+        "amount": "-60.00",
+        "currency": "EUR",
+        "status": "completed",
+        "note": "Concert"
+      },
+      {
+        "id": "LC-004",
+        "days_ago": 3,
+        "counterparty": "Bank card 1183",
+        "category": "top_up",
+        "amount": "200.00",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "LC-005",
+        "days_ago": 4,
+        "counterparty": "Noodle House",
+        "category": "eating_out",
+        "amount": "-16.50",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "LC-006",
+        "days_ago": 6,
+        "counterparty": "Bolt Ride",
+        "category": "transport",
+        "amount": "-12.80",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "LC-007",
+        "days_ago": 7,
+        "counterparty": "Sean Murphy",
+        "category": "transfer",
+        "amount": "-250.00",
+        "currency": "EUR",
+        "status": "completed",
+        "note": "Share of the rent"
+      },
+      {
+        "id": "LC-008",
+        "days_ago": 9,
+        "counterparty": "SuperSave",
+        "category": "groceries",
+        "amount": "-33.27",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "LC-009",
+        "days_ago": 12,
+        "counterparty": "Aoife Byrne",
+        "category": "transfer",
+        "amount": "45.00",
+        "currency": "EUR",
+        "status": "completed",
+        "note": "Taxi"
+      },
+      {
+        "id": "LC-010",
+        "days_ago": 14,
+        "counterparty": "Mobile Direct",
+        "category": "bills",
+        "amount": "-20.00",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "LC-011",
+        "days_ago": 17,
+        "counterparty": "Sneaker Lab",
+        "category": "shopping",
+        "amount": "-129.00",
+        "currency": "EUR",
+        "status": "declined",
+        "note": "Not enough money"
+      },
+      {
+        "id": "LC-012",
+        "days_ago": 20,
+        "counterparty": "SuperSave",
+        "category": "groceries",
+        "amount": "-27.95",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "LC-013",
+        "days_ago": 27,
+        "counterparty": "Bank card 1183",
+        "category": "top_up",
+        "amount": "300.00",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "LC-014",
+        "days_ago": 30,
+        "counterparty": "Fit Club",
+        "category": "health",
+        "amount": "-29.00",
+        "currency": "EUR",
+        "status": "completed"
+      }
+    ]
+  },
+  "sofia.rossi": {
+    "profile": {
+      "user": "sofia.rossi",
+      "name": "Sofia Rossi",
+      "email": "sofia.rossi@example.com",
+      "phone": "+39 06 5550 177",
+      "country": "IT",
+      "member_since": "2021-06-28",
+      "plan": "Business",
+      "verification": "full",
+      "limits": {
+        "currency": "EUR",
+        "transfer_per_day": "50000.00",
+        "transfer_per_month": "250000.00",
+        "transfer_used_this_month": "18450.00",
+        "cash_withdrawal_per_day": "2000.00"
+      }
+    },
+    "accounts": [
+      {
+        "currency": "EUR",
+        "name": "Studio Rossi",
+        "available": "23910.82",
+        "pending": "1450.00",
+        "iban": "IT60X0542811101000000123456"
+      },
+      {
+        "currency": "CHF",
+        "name": "Swiss clients",
+        "available": "3280.00",
+        "pending": "0.00"
+      }
+    ],
+    "cards": [
+      {
+        "type": "physical",
+        "network": "Visa",
+        "last_four": "7751",
+        "expires": "2027-12",
+        "status": "active",
+        "monthly_limit": "20000.00",
+        "spent_this_month": "3904.10",
+        "currency": "EUR",
+        "contactless": true
+      },
+      {
+        "type": "physical",
+        "network": "Visa",
+        "last_four": "6608",
+        "expires": "2027-05",
+        "status": "frozen",
+        "monthly_limit": "5000.00",
+        "spent_this_month": "0.00",
+        "currency": "EUR",
+        "contactless": true,
+        "frozen_reason": "Frozen by the user, reported as lost"
+      },
+      {
+        "type": "virtual",
+        "network": "Visa",
+        "last_four": "1395",
+        "expires": "2028-02",
+        "status": "active",
+        "monthly_limit": "3000.00",
+        "spent_this_month": "487.00",
+        "currency": "EUR",
+        "online_only": true
+      }
+    ],
+    "transactions": [
+      {
+        "id": "SR-001",
+        "days_ago": 0,
+        "counterparty": "Atelier Blanc",
+        "category": "income",
+        "amount": "1450.00",
+        "currency": "EUR",
+        "status": "pending",
+        "note": "Invoice 2041"
+      },
+      {
+        "id": "SR-002",
+        "days_ago": 1,
+        "counterparty": "Print Works",
+        "category": "shopping",
+        "amount": "-386.50",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "SR-003",
+        "days_ago": 2,
+        "counterparty": "Cloud Desk",
+        "category": "bills",
+        "amount": "-129.00",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "SR-004",
+        "days_ago": 3,
+        "counterparty": "Marco Bianchi",
+        "category": "transfer",
+        "amount": "-2400.00",
+        "currency": "EUR",
+        "status": "completed",
+        "note": "Contractor, November"
+      },
+      {
+        "id": "SR-005",
+        "days_ago": 5,
+        "counterparty": "Alpen Design AG",
+        "category": "income",
+        "amount": "3280.00",
+        "currency": "CHF",
+        "status": "completed",
+        "note": "Invoice 2038"
+      },
+      {
+        "id": "SR-006",
+        "days_ago": 6,
+        "counterparty": "Osteria Lina",
+        "category": "eating_out",
+        "amount": "-94.00",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "SR-007",
+        "days_ago": 7,
+        "counterparty": "Rail Italia",
+        "category": "travel",
+        "amount": "-148.60",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "SR-008",
+        "days_ago": 9,
+        "counterparty": "Studio rent, Immobiliare Sud",
+        "category": "bills",
+        "amount": "-1850.00",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "SR-009",
+        "days_ago": 12,
+        "counterparty": "Verde Hotels",
+        "category": "income",
+        "amount": "6200.00",
+        "currency": "EUR",
+        "status": "completed",
+        "note": "Invoice 2036"
+      },
+      {
+        "id": "SR-010",
+        "days_ago": 15,
+        "counterparty": "Tax office",
+        "category": "bills",
+        "amount": "-3120.00",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "SR-011",
+        "days_ago": 19,
+        "counterparty": "Camera House",
+        "category": "shopping",
+        "amount": "-1299.00",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "SR-012",
+        "days_ago": 21,
+        "counterparty": "Unknown Shop 88",
+        "category": "shopping",
+        "amount": "-79.90",
+        "currency": "EUR",
+        "status": "declined",
+        "note": "Card 6608 is frozen"
+      },
+      {
+        "id": "SR-013",
+        "days_ago": 24,
+        "counterparty": "Marco Bianchi",
+        "category": "transfer",
+        "amount": "-2400.00",
+        "currency": "EUR",
+        "status": "completed",
+        "note": "Contractor, October"
+      },
+      {
+        "id": "SR-014",
+        "days_ago": 38,
+        "counterparty": "Verde Hotels",
+        "category": "income",
+        "amount": "6200.00",
+        "currency": "EUR",
+        "status": "completed",
+        "note": "Invoice 2029"
+      }
+    ]
+  },
+  "noah.bennett": {
+    "profile": {
+      "user": "noah.bennett",
+      "name": "Noah Bennett",
+      "email": "noah.bennett@example.com",
+      "phone": "+31 20 555 0188",
+      "country": "NL",
+      "member_since": "2024-02-19",
+      "plan": "Standard",
+      "verification": "full",
+      "limits": {
+        "currency": "EUR",
+        "transfer_per_day": "2000.00",
+        "transfer_per_month": "10000.00",
+        "transfer_used_this_month": "95.00",
+        "cash_withdrawal_per_day": "500.00"
+      }
+    },
+    "accounts": [
+      {
+        "currency": "EUR",
+        "name": "Main account",
+        "available": "1092.18",
+        "pending": "0.00",
+        "iban": "NL91ABNA0417164300"
+      },
+      {
+        "currency": "EUR",
+        "name": "Savings: bicycle",
+        "available": "640.00",
+        "pending": "0.00"
+      }
+    ],
+    "cards": [
+      {
+        "type": "physical",
+        "network": "Visa",
+        "last_four": "3364",
+        "expires": "2026-12",
+        "status": "active",
+        "monthly_limit": "2500.00",
+        "spent_this_month": "421.77",
+        "currency": "EUR",
+        "contactless": true,
+        "renewal": "A new card is on its way"
+      }
+    ],
+    "transactions": [
+      {
+        "id": "NB-001",
+        "days_ago": 0,
+        "counterparty": "Bakery Anna",
+        "category": "eating_out",
+        "amount": "-6.20",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "NB-002",
+        "days_ago": 1,
+        "counterparty": "Bike Repair Co",
+        "category": "transport",
+        "amount": "-45.00",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "NB-003",
+        "days_ago": 2,
+        "counterparty": "Savings: bicycle",
+        "category": "transfer",
+        "amount": "-50.00",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "NB-004",
+        "days_ago": 3,
+        "counterparty": "Green Grocer",
+        "category": "groceries",
+        "amount": "-41.18",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "NB-005",
+        "days_ago": 5,
+        "counterparty": "Canal Cinema",
+        "category": "entertainment",
+        "amount": "-13.50",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "NB-006",
+        "days_ago": 6,
+        "counterparty": "Streamly Music",
+        "category": "entertainment",
+        "amount": "-10.99",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "NB-007",
+        "days_ago": 6,
+        "counterparty": "Streamly Music",
+        "category": "entertainment",
+        "amount": "-10.99",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "NB-008",
+        "days_ago": 8,
+        "counterparty": "Delta Water",
+        "category": "bills",
+        "amount": "-32.40",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "NB-009",
+        "days_ago": 10,
+        "counterparty": "City Library",
+        "category": "income",
+        "amount": "1980.00",
+        "currency": "EUR",
+        "status": "completed",
+        "note": "Salary"
+      },
+      {
+        "id": "NB-010",
+        "days_ago": 13,
+        "counterparty": "Green Grocer",
+        "category": "groceries",
+        "amount": "-52.66",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "NB-011",
+        "days_ago": 17,
+        "counterparty": "Emma Wilson",
+        "category": "transfer",
+        "amount": "-45.00",
+        "currency": "EUR",
+        "status": "completed",
+        "note": "Birthday gift"
+      },
+      {
+        "id": "NB-012",
+        "days_ago": 21,
+        "counterparty": "Home & Co",
+        "category": "shopping",
+        "amount": "-88.00",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "NB-013",
+        "days_ago": 26,
+        "counterparty": "Rent, De Vries",
+        "category": "bills",
+        "amount": "-940.00",
+        "currency": "EUR",
+        "status": "completed"
+      },
+      {
+        "id": "NB-014",
+        "days_ago": 32,
+        "counterparty": "Savings: bicycle",
+        "category": "transfer",
+        "amount": "-50.00",
+        "currency": "EUR",
+        "status": "completed"
+      }
+    ]
+  }
+}

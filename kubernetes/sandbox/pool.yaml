@@ -1,0 +1,45 @@
+# What a Kubernetes sandbox may do. Install agent-sandbox 1.0.7 or later first, then apply this file:
+#   kubectl apply --server-side -f https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.15/sandbox-with-extensions.yaml
+#   kubectl apply -f kubernetes/sandbox/pool.yaml
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata: { name: sandboxes }
+spec:
+  networkPolicy: # needs a network plugin that enforces policies
+    egress: [] # no way out; list what the commands may reach
+    ingress: [] # with sandbox.connection in-cluster-pod-ip allow the application here
+  podTemplate:
+    spec:
+      # runtimeClassName: gvisor # or kata: ordinary pods share the kernel of the node
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+      initContainers:
+        - name: install-sandboxd
+          image: registry.k8s.io/agent-sandbox/sandboxd:v1.0.15
+          command: [/bin/sh, -c, cp /usr/local/bin/sandboxd /sandboxd-bin/sandboxd]
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          volumeMounts: [{ name: sandboxd-bin, mountPath: /sandboxd-bin }]
+      containers:
+        - name: app
+          image: python:3.14-slim
+          command: [/sandboxd-bin/sandboxd, --root-dir=/workspace]
+          env: [{ name: HOME, value: /workspace }]
+          resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { cpu: "1", memory: 512Mi } }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          readinessProbe: { httpGet: { path: /v1/health, port: 8080 } }
+          volumeMounts:
+            - { name: sandboxd-bin, mountPath: /sandboxd-bin, readOnly: true }
+            - { name: workspace, mountPath: /workspace }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: sandboxd-bin, emptyDir: {} }
+        - { name: workspace, emptyDir: { sizeLimit: 256Mi } }
+        - { name: tmp, emptyDir: { sizeLimit: 64Mi } }
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata: { name: sandboxes }
+spec: # `replicas` pods wait ready for the next conversation
+  replicas: 2
+  sandboxTemplateRef: { name: sandboxes }

@@ -1,0 +1,15 @@
+# The provider, and the token of the service account that may start pods.
+- op: add
+  path: /spec/template/spec/containers/0/env
+  value:
+    - { name: SANDBOX__PROVIDER, value: pod }
+    - { name: SANDBOX__NAMESPACE, valueFrom: { fieldRef: { fieldPath: metadata.namespace } } }
+- op: add
+  path: /spec/template/spec/volumes/1/projected/sources/-
+  value: { serviceAccountToken: { path: kubernetes.io/serviceaccount/token, expirationSeconds: 3607 } }
+- op: add
+  path: /spec/template/spec/volumes/1/projected/sources/-
+  value: { configMap: { name: kube-root-ca.crt, items: [{ key: ca.crt, path: kubernetes.io/serviceaccount/ca.crt }] } }
+- op: add
+  path: /spec/template/spec/volumes/1/projected/sources/-
+  value: { downwardAPI: { items: [{ path: kubernetes.io/serviceaccount/namespace, fieldRef: { fieldPath: metadata.namespace } }] } }

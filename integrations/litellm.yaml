@@ -1,0 +1,30 @@
+# LiteLLM in front of the agents. Copy what you need into the config.yaml of your proxy and set AGENTBURST_KEY there:
+#   docker compose exec -T api wallet-assistant-admin create-key litellm --scope chat --scope act_as --scope agents:read
+# X-User-Id is the user whose conversations these are. localhost must become an address that LiteLLM can reach.
+
+# 1. An agent as a model: POST /v1/chat/completions, /v1/responses or /v1/messages of LiteLLM with "model": "assistant"
+model_list:
+  - model_name: assistant
+    litellm_params:
+      model: custom_openai/assistant # custom_openai/<slug of the agent>; with openai/ only chat completions would work
+      api_base: http://localhost:8000/v1
+      api_key: os.environ/AGENTBURST_KEY
+      extra_headers: { X-User-Id: litellm }
+
+# 2. The agents as MCP tools
+mcp_servers:
+  agents:
+    url: http://localhost:8000/mcp
+    transport: http
+    auth_type: bearer_token
+    auth_value: os.environ/AGENTBURST_KEY
+    static_headers: { X-User-Id: litellm }
+
+# 3. An agent over A2A (LiteLLM 1.96 or newer, with the package a2a-sdk): POST /a2a/assistant of LiteLLM
+agents:
+  - agent_name: assistant
+    agent_card_params:
+      name: assistant
+      url: http://localhost:8000/a2a/assistant
+      protocolVersion: "1.0"
+    static_headers: { X-API-Key: os.environ/AGENTBURST_KEY, X-User-Id: litellm }

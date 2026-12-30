@@ -1,0 +1,9 @@
+# Everything in one namespace, with single servers without passwords: for a local cluster (kind, k3d, minikube).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: wallet-assistant-dev
+resources:
+  - namespace.yaml
+  - ../base
+  - services.yaml
+components: [../sandbox-pods]

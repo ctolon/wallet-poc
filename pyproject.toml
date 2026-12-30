@@ -1,0 +1,144 @@
+[project]
+name = "wallet_assistant"
+version = "0.1.0"
+description = "A digital wallet chatbot, proof of concept"
+requires-python = ">=3.12"
+dependencies = [
+  "pydantic-ai-slim[openai,anthropic]==2.85.0",
+  "mcp>=2.4.1,<3",
+  "pydantic-ai-harness[skills,code-mode]==1.1.0",
+  "quickjs-rs>=0.3,<0.4",
+  "fastapi>=0.170,<1",
+  "ag-ui-protocol>=1.0.1,<2",
+  "a2a-sdk[http-server]>=1.4.1,<2",
+  "croniter>=8.0.1",
+  "tzdata",
+  "uvicorn[standard]>=0.58",
+  "sse-starlette>=5,<6",
+  "python-multipart>=0.0.20",
+  "pydantic-settings[yaml]>=2.16,<3",
+  "sqlalchemy[asyncio]>=2.1.10,<2.2",
+  "alembic>=1.20,<2",
+  "psycopg[binary]>=3.3.11,<4",
+  "redis>=8.2,<9",
+  "pyjwt[crypto]>=2.15,<3",
+  "cryptography>=45",
+  "httpx>=0.28",
+  "structlog>=26.1",
+  "apscheduler>=3.11,<4",
+  "jinja2>=3.1.6",
+  "prometheus-client>=0.27",
+]
+
+[project.optional-dependencies]
+granian = ["granian>=3,<4"]
+chat = ["textual>=8.2,<9"]
+sqlite = ["sqlite-vec>=0.1.9", "aiosqlite>=0.21"]
+nats = ["nats-py>=2.17"]
+kafka = ["aiokafka>=0.15"]
+rabbitmq = ["aio-pika>=10.2"]
+temporal = ["temporalio>=1.38,<2"]
+sqs = ["boto3>=1.40"]
+pubsub = ["google-cloud-pubsub>=2.44,<3"]
+service_bus = ["azure-servicebus>=7.15,<8", "aiohttp>=3.12"]
+milvus = ["pymilvus>=3.0.7"]
+pgvector = ["pgvector>=0.5"]
+qdrant = ["qdrant-client>=1.21"]
+elasticsearch = ["elasticsearch[async]>=9.6"]
+opensearch = ["opensearch-py[async]>=3.2"]
+weaviate = ["weaviate-client>=4.25,<5"]
+chroma = ["chromadb-client>=1.5,<2"]
+redis = ["numpy>=2"]
+mongodb = ["pymongo>=4.20,<5"]
+pinecone = ["pinecone>=9,<10"] # the emulator does not understand later clients
+s3 = ["boto3>=1.40"]
+gcs = ["google-cloud-storage>=3.18,<4"]
+azure_blob = ["azure-storage-blob[aio]>=12.31"]
+documents = ["pypdf>=6", "python-docx>=1.2", "python-pptx>=1.0", "openpyxl>=3.1"]
+google_drive = ["google-auth>=2.40", "requests>=2.32"]
+vault = ["hvac>=2.4"]
+aws = ["boto3>=1.40"]
+azure_secrets = ["azure-keyvault-secrets>=4.12,<5", "azure-keyvault-keys>=4.11,<5", "azure-identity>=1.25,<2"]
+gcp_secrets = ["google-cloud-secret-manager>=2.34,<3", "google-cloud-kms>=3.6,<4"]
+mlflow = ["mlflow-skinny>=3.19,<4"]
+langfuse = ["langfuse>=5.3"]
+otel = ["opentelemetry-sdk>=1.46", "opentelemetry-exporter-otlp-proto-http>=1.46", "opentelemetry-instrumentation-fastapi"]
+google = ["pydantic-ai-slim[google]"]
+bedrock = ["pydantic-ai-slim[bedrock]"]
+docker = ["docker>=7.2"]
+pod = ["kubernetes>=35"]
+opensandbox = ["opensandbox>=1.3,<2"]
+openshell = ["openshell>=0.1.14,<0.2"]
+kubernetes = ["pydantic-ai-harness[kubernetes]"]
+microvm = ["pydantic-ai-harness[boxlite]"]
+microsandbox = ["microsandbox>=0.8.7,<0.9"]
+e2b = ["pydantic-ai-harness[e2b]"]
+daytona = ["pydantic-ai-harness[daytona]"]
+modal = ["pydantic-ai-harness[modal]"]
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=1", "pytest-xdist>=3", "pytest-timeout>=2", "testcontainers>=4.16", "ruff", "pyright", "import-linter>=2.18", "asgi-lifespan", "pixeltable-pgserver>=0.7.2,<0.8"]
+
+[project.scripts]
+wallet-assistant-api = "wallet_assistant.api.main:run"
+wallet-assistant-worker = "wallet_assistant.worker.main:run"
+wallet-assistant-admin = "wallet_assistant.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wallet_assistant"]
+
+[tool.uv.audit]
+# Findings without a fix that do not reach this project. They come back when there is a fix.
+ignore-until-fixed = [
+    "GHSA-8w9h-qcf8-jg86", "GHSA-gxwc-9pfr-x84p", "GHSA-x24x-6cph-g679", "GHSA-xx49-6mph-j9xm", # orjson: chromadb-client names it and does not import it
+    "GHSA-rr9w-vmjp-9cg9", # Pillow: only ImageMath, which nothing here calls
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+timeout = 120
+testpaths = ["tests"]
+markers = ["contract: needs a real service in docker", "e2e: needs the compose stack"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "ASYNC", "S", "RUF", "C4", "PIE", "SIM", "PERF", "LOG", "G", "DTZ", "FURB", "PLE", "PLW", "TRY2", "T10"]
+ignore = ["B008", "RUF001", "RUF002", "RUF003", "E501", "S105", "S106"]
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "ASYNC"]
+"src/wallet_assistant/agent_runtime/sandbox/shell.py" = ["ASYNC109"]
+[tool.pyright]
+include = ["src"]
+pythonVersion = "3.12"
+typeCheckingMode = "basic"
+reportDeprecated = "error"
+reportUnusedImport = "error"
+reportUnnecessaryTypeIgnoreComment = false
+venvPath = "."
+venv = ".venv"
+
+[tool.importlinter]
+root_package = "wallet_assistant"
+include_external_packages = true
+[[tool.importlinter.contracts]]
+name = "Layers point inward"
+type = "layers"
+layers = ["wallet_assistant.bootstrap", "wallet_assistant.application", "wallet_assistant.domain"]
+[[tool.importlinter.contracts]]
+name = "Application does not know adapters or frameworks"
+type = "forbidden"
+source_modules = ["wallet_assistant.application", "wallet_assistant.domain"]
+forbidden_modules = ["wallet_assistant.adapters", "wallet_assistant.api", "wallet_assistant.worker", "wallet_assistant.agent_runtime", "fastapi", "sqlalchemy", "pydantic_ai", "pydantic_ai_harness"]
+[[tool.importlinter.contracts]]
+name = "Only agent_runtime touches the harness"
+type = "forbidden"
+source_modules = ["wallet_assistant.api", "wallet_assistant.worker", "wallet_assistant.adapters", "wallet_assistant.config"]
+forbidden_modules = ["pydantic_ai_harness"]
+allow_indirect_imports = true

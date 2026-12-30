@@ -1,0 +1,15 @@
+# One Deployment for each role of the worker instead of one that does everything, so each scales and fails by itself.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - runs
+  - documents
+  - webhooks
+  - scheduler
+patches:
+  - target: { kind: Deployment, name: worker, labelSelector: "!role" }
+    patch: |
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: { name: worker }

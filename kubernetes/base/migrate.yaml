@@ -1,0 +1,47 @@
+# Schema, default agent and the key of the web application. Safe to repeat.
+#
+# Argo CD runs it on every sync: after the configuration and before the new pods (wave 1 and 2). When it fails, the old pods
+# keep running. It is a Sync and not a PreSync hook, because that one would run before the ConfigMap it reads exists.
+# With kubectl there is no such order, so the pods wait for it by themselves (`wallet-assistant-admin wait`).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  backoffLimit: 6 # with kubectl the database may be starting at the same time
+  activeDeadlineSeconds: 900
+  template:
+    metadata: { labels: { app: migrate, access: data } }
+    spec:
+      restartPolicy: Never
+      serviceAccountName: app
+      automountServiceAccountToken: false
+      enableServiceLinks: false # a Service called redis would otherwise set REDIS_PORT and the like
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: migrate
+          image: wallet-assistant-backend
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - >-
+              wallet-assistant-admin migrate && wallet-assistant-admin seed
+              && wallet-assistant-admin ensure-key web /run/secrets/web_api_key --scope chat --scope act_as --scope agents:read --group '*'
+          envFrom:
+            - configMapRef: { name: settings }
+            - secretRef: { name: app-env, optional: true }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 1Gi } }
+          volumeMounts:
+            - { name: config, mountPath: /etc/wallet_assistant, readOnly: true }
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: config, configMap: { name: config } }
+        - { name: secrets, projected: { sources: [{ secret: { name: app-secrets } }] } }
+        - { name: tmp, emptyDir: {} }

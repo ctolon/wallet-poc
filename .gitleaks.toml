@@ -1,0 +1,7 @@
+# Read by the workflow security. Everything here is published or made up; a real secret has to be changed, not listed.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "The key of the Azure Storage emulator, the same on every machine"
+regexes = ['''^Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq''']

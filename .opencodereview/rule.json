@@ -1,0 +1,25 @@
+{
+  "exclude": ["**/uv.lock", "**/schema.d.ts", "**/openapi.json", "openwiki/**"],
+  "rules": [
+    {
+      "path": "src/*/agent_runtime/tools/**/*.py",
+      "merge_system_rule": true,
+      "rule": "The model chooses the arguments of a tool, and its docstring is what the model reads. Check: a tool that changes something is registered with writes=True; the user comes from the run context and never from an argument; the arguments are validated; an expected failure raises ActionFailed with a text the model can act on; the result holds no secrets."
+    },
+    {
+      "path": "src/*/{application,domain}/**/*.py",
+      "merge_system_rule": true,
+      "rule": "This layer imports no adapters and no frameworks. Every query for something that belongs to a user filters by user_id, and what belongs to somebody else is reported as not found. A change and its job are written in one transaction, through the outbox."
+    },
+    {
+      "path": "src/*/adapters/**/*.py",
+      "merge_system_rule": true,
+      "rule": "An adapter follows its protocol in application/ports. Check: optional packages are imported lazily with needs(); every network call has a timeout; nothing blocks the event loop; connections are closed; logs hold no content of conversations and no secrets."
+    },
+    {
+      "path": "src/*/migrations/**/*.py",
+      "merge_system_rule": true,
+      "rule": "The previous version of the application still runs while a migration does. It may add, but not rename or remove what that version uses."
+    }
+  ]
+}

@@ -1,0 +1,557 @@
+name: wallet_assistant
+
+x-hardened: &hardened
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: { driver: json-file, options: { max-size: 20m, max-file: "5" } }
+
+x-app: &app
+  image: wallet-assistant-backend
+  restart: unless-stopped
+  env_file: app.env # settings of the application only; .env configures Compose
+  environment:
+    AGENTBURST_CONFIG: /etc/wallet_assistant/config.yaml
+    KUBECONFIG: /etc/wallet_assistant/kubeconfig
+    TELEMETRY__LANGFUSE__SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+  volumes:
+    - ./deploy/config.yaml:/etc/wallet_assistant/config.yaml:ro
+    - files:/data/files
+    # For agents with `sandbox: true`. It gives control of this host, see docs/sandbox.md:
+    # - /var/run/docker.sock:/var/run/docker.sock
+    - ./deploy/secrets/kubeconfig:/etc/wallet_assistant/kubeconfig:ro
+  secrets: [database_url, api_key_pepper, encryption_key, sandbox_api_key]
+  group_add: ["${DOCKER_GID:-0}"]
+  extra_hosts: ["host.docker.internal:host-gateway"] # the LiteLLM of this machine
+  networks: [data, edge]
+  <<: *hardened
+  mem_limit: 2g
+  stop_grace_period: 60s # longer than the 45 s the API gives open requests and runs
+
+x-app-needs: &app-needs
+  migrate: { condition: service_completed_successfully }
+  wallet-mcp: { condition: service_healthy }
+  redis: { condition: service_healthy, required: false }
+  nats: { condition: service_healthy, required: false }
+  kafka: { condition: service_healthy, required: false }
+  rabbitmq: { condition: service_healthy, required: false }
+  temporal: { condition: service_healthy, required: false }
+  elasticmq: { condition: service_started, required: false }
+  pubsub: { condition: service_healthy, required: false }
+  servicebus: { condition: service_started, required: false }
+  mongodb: { condition: service_healthy, required: false }
+  pinecone: { condition: service_started, required: false }
+  fake-gcs: { condition: service_started, required: false }
+  milvus: { condition: service_healthy, required: false }
+  qdrant: { condition: service_started, required: false }
+  elasticsearch: { condition: service_healthy, required: false }
+  opensearch: { condition: service_healthy, required: false }
+  weaviate: { condition: service_healthy, required: false }
+  chroma: { condition: service_started, required: false }
+  minio: { condition: service_healthy, required: false }
+  ceph: { condition: service_healthy, required: false }
+  azurite: { condition: service_started, required: false }
+  vault: { condition: service_healthy, required: false }
+
+services:
+  api:
+    <<: *app
+    build: { context: ., args: { EXTRAS: "${EXTRAS:---all-extras}" } }
+    depends_on: *app-needs
+    ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/live', timeout=2)"]
+      interval: 5s
+      timeout: 5s
+      start_period: 90s
+
+  worker:
+    <<: *app
+    command: wallet-assistant-worker
+    depends_on: { <<: *app-needs, api: { condition: service_healthy } }
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:9464/metrics', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+
+  migrate:
+    <<: *app
+    # Everything a new installation needs. Safe to repeat.
+    command:
+      - sh
+      - -c
+      - >-
+        wallet-assistant-admin migrate && wallet-assistant-admin seed
+        && wallet-assistant-admin ensure-key web /run/secrets/web_api_key --scope chat --scope act_as --scope agents:read --group '*'
+    secrets: [database_url, api_key_pepper, encryption_key, web_api_key, sandbox_api_key]
+    volumes: ["./deploy/config.yaml:/etc/wallet_assistant/config.yaml:ro"]
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+      wallet-mcp: { condition: service_healthy } # the assistant is created with its tools
+      vault: { condition: service_healthy, required: false }
+
+  postgres:
+    image: pgvector/pgvector:pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: wallet_assistant
+      POSTGRES_DB: wallet_assistant
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes: ["postgres:/var/lib/postgresql"]
+    networks: [data]
+    healthcheck: { test: "pg_isready -h 127.0.0.1 -U wallet_assistant", interval: 3s, retries: 20 }
+
+  redis:
+    profiles: [redis]
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory-policy noeviction
+    volumes: ["redis:/data"]
+    networks: [data]
+    healthcheck: { test: redis-cli ping, interval: 3s }
+
+  nats:
+    profiles: [nats]
+    image: nats:2-alpine
+    restart: unless-stopped
+    command: -js -sd /data -m 8222
+    volumes: ["nats:/data"]
+    networks: [data]
+    healthcheck: { test: "wget -qO- http://127.0.0.1:8222/healthz", interval: 3s }
+
+  wallet-mcp: # made-up wallets; reachable only for the application
+    <<: *hardened
+    build: wallet-mcp
+    image: wallet-assistant-wallet-mcp
+    restart: unless-stopped
+    mem_limit: 512m
+    networks: [data]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8100/health', timeout=2)"]
+      interval: 3s
+      timeout: 5s
+      start_period: 20s
+
+  web:
+    <<: *hardened
+    build: { context: web, args: { NODE_IMAGE: "${NODE_IMAGE:-node:24-alpine}" } }
+    image: wallet-assistant-web
+    restart: unless-stopped
+    environment:
+      API_URL: http://api:8000
+      API_KEY_FILE: /run/secrets/web_api_key
+      SESSION_SECRET_FILE: /run/secrets/web_session_secret
+      SITE_URL: ${WEB_SITE_URL:-}
+      FORWARD_HEADERS: ${WEB_FORWARD_HEADERS:-}
+      AUTH_MODE: ${WEB_AUTH_MODE:-demo}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_SCOPE: ${OIDC_SCOPE:-openid profile}
+      OIDC_USER_CLAIM: ${OIDC_USER_CLAIM:-sub}
+      OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-}
+      OIDC_GROUPS_MATCH: "${OIDC_GROUPS_MATCH:-*}"
+    secrets: [web_api_key, web_session_secret]
+    mem_limit: 1g
+    networks: [edge]
+    ports: ["127.0.0.1:${WEB_PORT:-3100}:3000"]
+    depends_on: { api: { condition: service_healthy } }
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1))"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+
+  proxy: # HTTPS in front of the web application; the API itself stays internal
+    profiles: [proxy]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment: { SITE_ADDRESS: "${SITE_ADDRESS:-localhost}" }
+    volumes: ["./deploy/Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
+    networks: [edge]
+    ports: ["${PROXY_BIND:-127.0.0.1}:${HTTP_PORT:-8480}:80", "${PROXY_BIND:-127.0.0.1}:${HTTPS_PORT:-8443}:443"]
+    depends_on: { web: { condition: service_healthy } }
+
+  # --- vector stores ---
+  milvus:
+    profiles: [milvus]
+    image: milvusdb/milvus:v3.0.8
+    restart: unless-stopped
+    command: milvus run standalone
+    security_opt: ["seccomp:unconfined"]
+    environment:
+      ETCD_USE_EMBED: "true"
+      ETCD_DATA_DIR: /var/lib/milvus/etcd
+      COMMON_STORAGETYPE: local
+      DEPLOY_MODE: STANDALONE
+    volumes: ["milvus:/var/lib/milvus"]
+    networks: [data]
+    healthcheck: { test: "curl -f http://127.0.0.1:9091/healthz", interval: 5s, start_period: 60s, retries: 10 }
+  qdrant:
+    profiles: [qdrant]
+    image: qdrant/qdrant:v1.21.0
+    restart: unless-stopped
+    volumes: ["qdrant:/qdrant/storage"]
+    networks: [data]
+  elasticsearch:
+    profiles: [elasticsearch]
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0
+    restart: unless-stopped
+    environment: { discovery.type: single-node, xpack.security.enabled: "false", ES_JAVA_OPTS: "-Xms1g -Xmx1g" }
+    volumes: ["elasticsearch:/usr/share/elasticsearch/data"]
+    networks: [data]
+    healthcheck: { test: "curl -sf http://127.0.0.1:9200/_cluster/health", interval: 5s, start_period: 60s, retries: 10 }
+  opensearch:
+    profiles: [opensearch]
+    image: opensearchproject/opensearch:3.10.1
+    restart: unless-stopped
+    environment: { discovery.type: single-node, DISABLE_SECURITY_PLUGIN: "true", DISABLE_INSTALL_DEMO_CONFIG: "true", OPENSEARCH_JAVA_OPTS: "-Xms1g -Xmx1g" }
+    volumes: ["opensearch:/usr/share/opensearch/data"]
+    networks: [data]
+    healthcheck: { test: "curl -sf http://127.0.0.1:9200/_cluster/health", interval: 5s, start_period: 60s, retries: 10 }
+
+  temporal: # the development server; production needs Temporal Cloud or a cluster of its own
+    profiles: [temporal]
+    image: temporalio/temporal:1.11.0
+    restart: unless-stopped
+    # Without the pragmas every step waits for the disk, which takes seconds on a busy one.
+    command: server start-dev --ip 0.0.0.0 --db-filename /data/temporal.db --sqlite-pragma journal_mode=WAL --sqlite-pragma synchronous=NORMAL
+    user: "0" # the volume belongs to root
+    volumes: ["temporal:/data"]
+    ports: ["127.0.0.1:${TEMPORAL_UI_PORT:-8233}:8233"]
+    networks: [data, edge]
+    healthcheck: { test: temporal operator cluster health, interval: 3s, start_period: 20s }
+  elasticmq: # speaks the API of SQS; for development
+    profiles: [elasticmq]
+    image: softwaremill/elasticmq-native:1.7.1
+    restart: unless-stopped
+    networks: [data]
+  pubsub: # the emulator of Google; keeps nothing after a restart
+    profiles: [pubsub]
+    image: gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators
+    restart: unless-stopped
+    command: gcloud beta emulators pubsub start --host-port=0.0.0.0:8085 --project=local
+    networks: [data]
+    healthcheck: { test: curl -sf http://127.0.0.1:8085, interval: 3s, start_period: 30s }
+  servicebus: # the emulator of Microsoft, which needs an SQL Server; starting either accepts its licence
+    profiles: [servicebus]
+    image: mcr.microsoft.com/azure-messaging/servicebus-emulator:latest
+    restart: unless-stopped
+    environment: { SQL_SERVER: servicebus-sql, MSSQL_SA_PASSWORD: Emulator-only-1, ACCEPT_EULA: "Y" }
+    volumes: ["./deploy/servicebus.json:/ServiceBus_Emulator/ConfigFiles/Config.json:ro"]
+    networks: [data]
+    depends_on: [servicebus-sql]
+  servicebus-sql:
+    profiles: [servicebus]
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    restart: unless-stopped
+    environment: { MSSQL_SA_PASSWORD: Emulator-only-1, ACCEPT_EULA: "Y" }
+    networks: [data]
+  mongodb:
+    profiles: [mongodb]
+    image: mongodb/mongodb-atlas-local:9.0.7
+    restart: unless-stopped
+    hostname: mongodb # the replica set remembers it
+    volumes: ["mongodb:/data/db", "mongodb-config:/data/configdb", "mongodb-search:/data/mongot"]
+    networks: [data]
+  pinecone: # keeps everything in memory; for development
+    profiles: [pinecone]
+    image: ghcr.io/pinecone-io/pinecone-local:latest
+    restart: unless-stopped
+    environment: { PORT: "5080", PINECONE_HOST: pinecone }
+    networks: [data]
+  fake-gcs: # speaks the API of Google Cloud Storage; for development
+    profiles: [fake-gcs]
+    image: fsouza/fake-gcs-server:1.56.1
+    restart: unless-stopped
+    command: -scheme http -port 4443 -external-url http://fake-gcs:4443 -filesystem-root /storage
+    volumes: ["fake-gcs:/storage"]
+    networks: [data]
+  weaviate:
+    profiles: [weaviate]
+    image: semitechnologies/weaviate:1.39.4
+    restart: unless-stopped
+    environment: { AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: "true", PERSISTENCE_DATA_PATH: /var/lib/weaviate, CLUSTER_HOSTNAME: node1, DISABLE_TELEMETRY: "true" }
+    volumes: ["weaviate:/var/lib/weaviate"]
+    networks: [data]
+    healthcheck: { test: "wget -qO- http://127.0.0.1:8080/v1/.well-known/ready", interval: 3s, start_period: 30s }
+  chroma:
+    profiles: [chroma]
+    image: chromadb/chroma:1.5.9
+    restart: unless-stopped
+    environment: { ANONYMIZED_TELEMETRY: "false" }
+    volumes: ["chroma:/data"]
+    networks: [data]
+
+  # --- queues ---
+  kafka:
+    profiles: [kafka]
+    image: apache/kafka:4.4.0
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes: ["kafka:/var/lib/kafka/data"]
+    networks: [data]
+    healthcheck: { test: "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092", interval: 10s, timeout: 10s, start_period: 40s }
+  rabbitmq:
+    profiles: [rabbitmq]
+    image: rabbitmq:4.4.2-management-alpine
+    restart: unless-stopped
+    hostname: rabbitmq
+    environment: { RABBITMQ_DEFAULT_USER: wallet_assistant, RABBITMQ_DEFAULT_PASS: wallet_assistant }
+    volumes: ["rabbitmq:/var/lib/rabbitmq"]
+    networks: [data]
+    healthcheck: { test: rabbitmq-diagnostics -q check_port_connectivity, interval: 5s, timeout: 10s, start_period: 40s }
+
+  # --- storage and secrets, for development: use real services in production ---
+  docling: # reads scans and pictures; the first file takes longer, because the models are loaded then
+    profiles: [docling]
+    image: quay.io/docling-project/docling-serve-cpu:v1.43.0
+    restart: unless-stopped
+    networks: [data]
+    mem_limit: 8g
+  searxng:
+    profiles: [searxng]
+    image: searxng/searxng:2026.12.29-520f91eae
+    restart: unless-stopped
+    environment: { SEARXNG_SECRET: "${SEARXNG_SECRET:-}" }
+    volumes: ["./deploy/searxng.yml:/etc/searxng/settings.yml:ro"]
+    networks: [edge]
+  opensandbox: # has the Docker socket, so the application does not need it
+    profiles: [opensandbox]
+    image: opensandbox/server:release-1.3.1
+    restart: unless-stopped
+    command: [--config, /etc/opensandbox/config.toml]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./deploy/secrets/opensandbox.toml:/etc/opensandbox/config.toml:ro
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    networks: [edge]
+  # The gateway starts sandboxes with files of its folder, so the folder has the same path here and on the host.
+  # Pinned: the images 0.1.13 and 0.1.14 come without the Docker driver.
+  openshell-keys:
+    profiles: [openshell]
+    image: &openshell quay.io/ai-openshell/gateway:0.1.12
+    user: "0"
+    entrypoint: [/usr/local/bin/openshell-gateway]
+    command: [generate-certs, --output-dir, "${OPENSHELL_DIR:-/tmp}/tls"]
+    volumes: ["${OPENSHELL_DIR:-/tmp}:${OPENSHELL_DIR:-/tmp}"]
+    network_mode: none
+  openshell:
+    profiles: [openshell]
+    image: *openshell
+    restart: unless-stopped
+    user: "0"
+    entrypoint: [/usr/local/bin/openshell-gateway]
+    environment:
+      OPENSHELL_GATEWAY_CONFIG: ${OPENSHELL_DIR:-/tmp}/gateway.toml
+      OPENSHELL_DB_URL: sqlite:${OPENSHELL_DIR:-/tmp}/gateway.db?mode=rwc
+      XDG_DATA_HOME: ${OPENSHELL_DIR:-/tmp}
+      XDG_STATE_HOME: ${OPENSHELL_DIR:-/tmp} # keeps the path of its socket short
+      HOME: ${OPENSHELL_DIR:-/tmp}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - "${OPENSHELL_DIR:-/tmp}:${OPENSHELL_DIR:-/tmp}"
+    depends_on: { openshell-keys: { condition: service_completed_successfully } }
+    ports: ["127.0.0.1:17670:8080"] # the sandboxes report here; no login, see docs/sandbox.md
+    networks: [edge]
+  minio:
+    profiles: [minio]
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    restart: unless-stopped
+    command: server /data
+    environment: { MINIO_ROOT_USER: wallet-assistant-access, MINIO_ROOT_PASSWORD: wallet-assistant-secret }
+    volumes: ["minio:/data"]
+    networks: [data]
+    healthcheck: { test: "curl -sf http://127.0.0.1:9000/minio/health/live", interval: 3s, start_period: 20s }
+  ceph:
+    profiles: [ceph]
+    image: quay.io/ceph/demo:latest-squid
+    environment:
+      MON_IP: 127.0.0.1
+      CEPH_PUBLIC_NETWORK: 0.0.0.0/0
+      CEPH_DEMO_UID: wallet_assistant
+      CEPH_DEMO_ACCESS_KEY: wallet-assistant-access
+      CEPH_DEMO_SECRET_KEY: wallet-assistant-secret
+      RGW_NAME: ceph # must equal the host name in STORAGE__ENDPOINT_URL
+    tmpfs: ["/var/lib/ceph:size=8g"]
+    networks: [data]
+    healthcheck: { test: "curl -sf http://127.0.0.1:8080/", interval: 5s, start_period: 120s, retries: 10 }
+  azurite:
+    profiles: [azurite]
+    image: mcr.microsoft.com/azure-storage/azurite:3.37.0
+    restart: unless-stopped
+    command: azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck --location /data
+    volumes: ["azurite:/data"]
+    networks: [data]
+  vault:
+    profiles: [vault]
+    image: hashicorp/vault:2.2.3
+    cap_add: [IPC_LOCK]
+    environment: { VAULT_DEV_ROOT_TOKEN_ID: "${VAULT_DEV_TOKEN:-}", VAULT_ADDR: "http://127.0.0.1:8200" }
+    networks: [data]
+    healthcheck: { test: vault status, interval: 3s }
+
+  # --- observability ---
+  prometheus:
+    profiles: [observability]
+    image: prom/prometheus:v3.13.4
+    restart: unless-stopped
+    volumes:
+      - ./deploy/prometheus:/etc/prometheus:ro
+      - prometheus:/prometheus
+    networks: [data, edge]
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9095}:9090"]
+  alertmanager:
+    profiles: [observability]
+    image: quay.io/prometheus/alertmanager:v0.33.1
+    restart: unless-stopped
+    volumes: ["./deploy/alertmanager:/etc/alertmanager:ro"]
+    networks: [data, edge]
+    ports: ["127.0.0.1:${ALERTMANAGER_PORT:-9096}:9093"]
+  grafana:
+    profiles: [observability]
+    image: grafana/grafana:12.4.13
+    restart: unless-stopped
+    environment: { GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_PASSWORD:-}", GF_ANALYTICS_REPORTING_ENABLED: "false", GF_ANALYTICS_CHECK_FOR_UPDATES: "false" }
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana:/var/lib/grafana
+    networks: [data, edge]
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3001}:3000"]
+
+  # --- Langfuse with its own databases ---
+  langfuse-web: &langfuse
+    profiles: [langfuse]
+    image: langfuse/langfuse:4.101.0
+    restart: unless-stopped
+    depends_on:
+      langfuse-postgres: { condition: service_healthy }
+      langfuse-clickhouse: { condition: service_healthy }
+      langfuse-redis: { condition: service_healthy }
+      langfuse-s3: { condition: service_healthy }
+    environment: &langfuse-env
+      NEXTAUTH_URL: http://localhost:${LANGFUSE_PORT:-3002}
+      NEXTAUTH_SECRET: ${LANGFUSE_PASSWORD:-}
+      HOSTNAME: 0.0.0.0
+      SALT: ${LANGFUSE_PASSWORD:-}
+      ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-}
+      TELEMETRY_ENABLED: "false"
+      DATABASE_URL: postgresql://langfuse:${LANGFUSE_PASSWORD:-}@langfuse-postgres:5432/langfuse
+      CLICKHOUSE_MIGRATION_URL: clickhouse://langfuse-clickhouse:9000
+      CLICKHOUSE_URL: http://langfuse-clickhouse:8123
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_PASSWORD:-}
+      CLICKHOUSE_CLUSTER_ENABLED: "false"
+      REDIS_HOST: langfuse-redis
+      REDIS_PORT: 6379
+      REDIS_AUTH: ${LANGFUSE_PASSWORD:-}
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://langfuse-s3:9000
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_PASSWORD:-}
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_INIT_ORG_ID: wallet_assistant
+      LANGFUSE_INIT_PROJECT_ID: wallet_assistant
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: pk-lf-wallet_assistant
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_INIT_USER_EMAIL: admin@example.com
+      LANGFUSE_INIT_USER_NAME: admin
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_PASSWORD:-}
+    networks: [data, edge]
+    ports: ["127.0.0.1:${LANGFUSE_PORT:-3002}:3000"]
+  langfuse-worker:
+    <<: *langfuse
+    image: langfuse/langfuse-worker:4.101.0
+    networks: [data]
+    ports: []
+  langfuse-postgres:
+    profiles: [langfuse]
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment: { POSTGRES_USER: langfuse, POSTGRES_DB: langfuse, POSTGRES_PASSWORD: "${LANGFUSE_PASSWORD:-}" }
+    volumes: ["langfuse-postgres:/var/lib/postgresql"]
+    networks: [data]
+    healthcheck: { test: "pg_isready -h 127.0.0.1 -U langfuse", interval: 3s, retries: 20 }
+  langfuse-clickhouse:
+    profiles: [langfuse]
+    image: clickhouse/clickhouse-server:26.3.62.3
+    restart: unless-stopped
+    user: "101:101"
+    environment: { CLICKHOUSE_DB: default, CLICKHOUSE_USER: langfuse, CLICKHOUSE_PASSWORD: "${LANGFUSE_PASSWORD:-}" }
+    volumes: ["langfuse-clickhouse:/var/lib/clickhouse"]
+    networks: [data]
+    healthcheck: { test: "wget -qO- http://127.0.0.1:8123/ping", interval: 3s, start_period: 30s }
+  langfuse-redis:
+    profiles: [langfuse]
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${LANGFUSE_PASSWORD:-}", "--maxmemory-policy", "noeviction"]
+    networks: [data]
+    healthcheck: { test: "redis-cli -a '${LANGFUSE_PASSWORD:-}' ping | grep PONG", interval: 3s }
+  langfuse-s3:
+    profiles: [langfuse]
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    restart: unless-stopped
+    entrypoint: sh
+    command: -c 'mkdir -p /data/langfuse && exec minio server /data'
+    environment: { MINIO_ROOT_USER: langfuse, MINIO_ROOT_PASSWORD: "${LANGFUSE_PASSWORD:-}" }
+    volumes: ["langfuse-s3:/data"]
+    networks: [data]
+    healthcheck: { test: "mc ready local", interval: 3s, start_period: 10s }
+
+secrets:
+  postgres_password: { file: deploy/secrets/postgres_password }
+  database_url: { file: deploy/secrets/database_url }
+  api_key_pepper: { file: deploy/secrets/api_key_pepper }
+  encryption_key: { file: deploy/secrets/encryption_key }
+  sandbox_api_key: { file: deploy/secrets/sandbox_api_key }
+  web_api_key: { file: deploy/secrets/web_api_key }
+  web_session_secret: { file: deploy/secrets/web_session_secret }
+
+networks:
+  data: { internal: true } # no way in from the host and no way out
+  edge: {}
+
+volumes:
+  postgres:
+  redis:
+  # Shared by the API and every worker. For NFS replace `files:` with:
+  # files: { driver_opts: { type: nfs, o: "addr=nfs.example.com,rw,nfsvers=4", device: ":/exports/wallet_assistant" } }
+  files:
+  caddy:
+  nats:
+  kafka:
+  rabbitmq:
+  milvus:
+  qdrant:
+  elasticsearch:
+  opensearch:
+  temporal:
+  mongodb:
+  mongodb-config:
+  mongodb-search:
+  fake-gcs:
+  weaviate:
+  chroma:
+  minio:
+  azurite:
+  prometheus:
+  grafana:
+  langfuse-postgres:
+  langfuse-clickhouse:
+  langfuse-s3:

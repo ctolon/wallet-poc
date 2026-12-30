@@ -1,0 +1,9 @@
+{$SITE_ADDRESS} {
+	encode zstd gzip
+	# Not for localhost: browsers would then refuse plain HTTP on every other local port too.
+	@public not host localhost 127.0.0.1
+	header @public Strict-Transport-Security "max-age=31536000"
+	reverse_proxy web:3000 {
+		flush_interval -1 # answers are streamed
+	}
+}

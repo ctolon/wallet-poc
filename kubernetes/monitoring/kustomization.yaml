@@ -1,0 +1,5 @@
+# For the Prometheus Operator: metrics, alerts and the Grafana dashboard.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources: [metrics.yaml, rules.yaml]
+components: [../../deploy/grafana]

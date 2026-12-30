@@ -1,0 +1,116 @@
+"""Runs that start by themselves at set times."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from datetime import datetime
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from croniter import CroniterError, croniter
+
+from wallet_assistant.application.ports import UowFactory
+from wallet_assistant.application.runs import RunService, find_agent, user_of
+from wallet_assistant.domain.errors import AgentburstError, Conflict, NotFound, ValidationFailed
+from wallet_assistant.domain.models import Principal, Schedule, Scope, now
+
+log = logging.getLogger(__name__)
+
+
+def next_time(cron: str, timezone: str, after: datetime) -> datetime:
+    try:
+        zone = ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValidationFailed(f"unknown timezone '{timezone}'") from None
+    if len(cron.split()) != 5:
+        raise ValidationFailed("cron needs five fields: minute hour day month weekday")
+    try:
+        return croniter(cron, after.astimezone(zone)).get_next(datetime)
+    except (CroniterError, ValueError, KeyError):
+        raise ValidationFailed(f"'{cron}' is not a valid cron expression") from None
+
+
+class ScheduleService:
+    def __init__(self, uow: UowFactory, runs: RunService, max_per_user: Callable[[], int]) -> None:
+        self._uow, self._runs, self._max = uow, runs, max_per_user
+
+    async def create(self, p: Principal, agent_ref: str, cron: str, timezone: str, text: str) -> Schedule:
+        user, first = user_of(p), next_time(cron, timezone, now())
+        async with self._uow() as uow:
+            agent = await find_agent(uow, agent_ref, p)
+            await uow.lock(f"schedules:{user}")
+            most = self._max()
+            if len(await uow.schedules.find(limit=most, user_id=user)) >= most:
+                raise Conflict(f"a user can have at most {most} schedules")
+            entry = await uow.schedules.add(
+                Schedule(user, agent.id, cron, timezone, text, first, groups=p.member_of)
+            )
+            await uow.commit()
+        return entry
+
+    async def list(self, p: Principal, limit: int, after: Any = None) -> list[Schedule]:
+        async with self._uow() as uow:
+            return await uow.schedules.find(limit=limit, after=after, user_id=user_of(p))
+
+    async def switch(self, p: Principal, schedule_id: str, enabled: bool) -> Schedule:
+        async with self._uow() as uow:
+            entry = await uow.schedules.get(schedule_id, user_id=user_of(p))
+            if not entry:
+                raise NotFound("schedule not found")
+            when = next_time(entry.cron, entry.timezone, now()) if enabled else entry.next_run_at
+            changed = await uow.schedules.cas(schedule_id, {}, enabled=enabled, next_run_at=when)
+            await uow.commit()
+        if not changed:
+            raise NotFound("schedule not found")
+        return changed
+
+    async def delete(self, p: Principal, schedule_id: str) -> None:
+        async with self._uow() as uow:
+            if not await uow.schedules.delete(id=schedule_id, user_id=user_of(p)):
+                raise NotFound("schedule not found")
+            await uow.commit()
+
+    async def start_due(self) -> int:
+        """Start what is due. Moving `next_run_at` on first makes sure that only one worker starts a run.
+
+        Times missed while no worker was running are made up for once, not once per missed time.
+        """
+        started = 0
+        async with self._uow() as uow:
+            due = await uow.schedules.find(ascending=True, enabled=True, next_run_at__lt=now())
+        for entry in due:
+            async with self._uow() as uow:
+                mine = await uow.schedules.cas(
+                    entry.id,
+                    {"enabled": True, "next_run_at": entry.next_run_at},
+                    next_run_at=next_time(entry.cron, entry.timezone, now()),
+                )
+                await uow.commit()
+            if not mine:
+                continue
+            changes: dict[str, Any]
+            who = Principal(
+                f"schedule:{entry.id}",
+                "schedule",
+                frozenset({Scope.CHAT}),
+                entry.user_id,
+                groups=frozenset(entry.groups),
+            )
+            try:
+                message = {"role": "user", "content": entry.input}
+                metadata = {"schedule_id": entry.id}
+                run = await self._runs.create(who, entry.agent_id, [message], metadata=metadata, enqueue=True)
+                changes = {"last_run_id": run.id, "last_error": None}
+                started += 1
+            except AgentburstError as e:
+                changes = {"last_error": e.message}
+                if isinstance(e, NotFound):  # the agent is gone
+                    changes["enabled"] = False
+                log.warning(
+                    "a scheduled run could not start", extra={"schedule_id": entry.id, "reason": e.code}
+                )
+            async with self._uow() as uow:
+                await uow.schedules.cas(entry.id, {}, **changes)
+                await uow.commit()
+        return started

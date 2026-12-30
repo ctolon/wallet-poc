@@ -1,0 +1,19 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata: { name: app }
+spec:
+  jobLabel: app.kubernetes.io/part-of # the alerts select this job
+  selector: { matchExpressions: [{ key: app, operator: In, values: [api, worker] }] }
+  podMetricsEndpoints:
+    - port: metrics
+      interval: 15s
+      relabelings: [{ sourceLabels: [__meta_kubernetes_pod_label_app], targetLabel: service }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: metrics }
+spec:
+  podSelector: { matchExpressions: [{ key: app, operator: In, values: [api, worker] }] }
+  ingress: # the namespace of Prometheus
+    - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } } }]
+      ports: [{ port: 9464 }]

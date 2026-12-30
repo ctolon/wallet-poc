@@ -1,0 +1,30 @@
+# promtool test rules alerts_test.yml
+rule_files: [alerts.yml]
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series: # one abandoned call, found by the worker
+      - { series: 'agentburst_actions_open', values: '0x8 1x40' }
+      - { series: 'up{job="wallet_assistant",service="api"}', values: '1x60' }
+      - { series: 'up{job="wallet_assistant",service="worker"}', values: '1x60' }
+    alert_rule_test:
+      - { eval_time: 1m, alertname: ActionOutcomeUnknown, exp_alerts: [] }
+      - eval_time: 3m
+        alertname: ActionOutcomeUnknown
+        exp_alerts: [{ exp_labels: { severity: critical } , exp_annotations: { summary: "A call to another system has no confirmed result. List them with `wallet-assistant-admin actions` and close them with `settle`." } }]
+      - { eval_time: 5m, alertname: ServiceDown, exp_alerts: [] }
+  - interval: 15s
+    input_series: # the first unknown outcome of a new process
+      - { series: 'agentburst_actions_total{tool="send_message",outcome="unknown"}', values: '0x8 1x40' }
+      - { series: 'agentburst_jobs_total{kind="run.execute",outcome="error"}', values: '0x8 5x40' }
+      - { series: 'agentburst_dependency_up{name="queue"}', values: '1x8 0x40' }
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ActionOutcomeUnknown
+        exp_alerts: [{ exp_labels: { severity: critical }, exp_annotations: { summary: "A call to another system has no confirmed result. List them with `wallet-assistant-admin actions` and close them with `settle`." } }]
+      - eval_time: 3m
+        alertname: JobErrors
+        exp_alerts: [{ exp_labels: { severity: warning, kind: run.execute }, exp_annotations: { summary: "Workers fail to take jobs; check the database and the dead-letter queue." } }]
+      - eval_time: 4m
+        alertname: DependencyDown
+        exp_alerts: [{ exp_labels: { severity: critical, name: queue }, exp_annotations: { summary: "queue does not answer." } }]

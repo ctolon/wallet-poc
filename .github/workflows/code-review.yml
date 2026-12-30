@@ -1,0 +1,37 @@
+name: code-review
+# Open Code Review comments on pull requests with a language model: https://github.com/alibaba/open-code-review
+# It reads the change and runs nothing of it. Changes from forks get no secrets, so a member starts those with the comment /review.
+# Needs, in Settings > Secrets and variables > Actions: the secret OCR_LLM_AUTH_TOKEN and the variables OCR_LLM_URL (whole address,
+# such as https://api.openai.com/v1/chat/completions), OCR_LLM_MODEL and OCR_LLM_USE_ANTHROPIC (true or false).
+on:
+  pull_request: { types: [opened, synchronize, reopened, ready_for_review] }
+  issue_comment: { types: [created] }
+permissions: {}
+jobs:
+  review:
+    if: >-
+      github.event_name == 'pull_request' && !github.event.pull_request.draft
+      && github.event.pull_request.head.repo.full_name == github.repository
+      || github.event_name == 'issue_comment' && github.event.issue.pull_request && startsWith(github.event.comment.body, '/review')
+      && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)
+    concurrency: { group: "code-review-${{ github.event.pull_request.number || github.event.issue.number }}", cancel-in-progress: true }
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions: { contents: read, pull-requests: write }
+    steps:
+      - id: pr
+        if: github.event_name == 'issue_comment'
+        env: { GH_TOKEN: "${{ github.token }}", NUMBER: "${{ github.event.issue.number }}" }
+        run: gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '"base=\(.base.ref)\nhead=\(.head.sha)"' >> "$GITHUB_OUTPUT"
+      - uses: alibaba/open-code-review@6b811e1eb01efb9dc5512e2c879af69ae5db1af3 # v1.15.6
+        with:
+          ocr_version: 1.15.6
+          llm_url: ${{ vars.OCR_LLM_URL }}
+          llm_auth_token: ${{ secrets.OCR_LLM_AUTH_TOKEN }}
+          llm_model: ${{ vars.OCR_LLM_MODEL }}
+          llm_use_anthropic: ${{ vars.OCR_LLM_USE_ANTHROPIC || 'false' }}
+          base_ref: ${{ steps.pr.outputs.base }}
+          head_sha: ${{ steps.pr.outputs.head }}
+          incremental: "true" # after a push, only new findings
+          max_tokens_budget: ${{ vars.OCR_MAX_TOKENS || '2000000' }} # for each review
+          upload_artifacts: "false"

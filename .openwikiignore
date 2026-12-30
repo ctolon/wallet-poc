@@ -1,0 +1,12 @@
+# What OpenWiki must not read: https://github.com/langchain-ai/openwiki#ignoring-paths
+.env
+app.env
+deploy/secrets/
+data/
+.venv/
+node_modules/
+.next/
+uv.lock
+package-lock.json
+web/openapi.json
+web/src/lib/schema.d.ts

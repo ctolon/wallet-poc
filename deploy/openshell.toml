@@ -1,0 +1,27 @@
+# deploy/init.sh writes this to data/openshell/gateway.toml.
+[openshell]
+version = 2
+
+[openshell.gateway]
+bind_address = "0.0.0.0:8080"
+health_bind_address = "0.0.0.0:8081"
+compute_driver = "docker"
+disable_tls = true
+
+[openshell.gateway.auth]
+allow_unauthenticated_users = true # development only, see docs/sandbox.md
+
+[openshell.gateway.gateway_jwt]
+signing_key_path = "@DIR@/tls/jwt/signing.pem"
+public_key_path = "@DIR@/tls/jwt/public.pem"
+kid_path = "@DIR@/tls/jwt/kid"
+gateway_id = "wallet_assistant"
+
+[openshell.drivers.docker]
+default_image = "python:3.14-slim"
+sandbox_runtime_image = "quay.io/ai-openshell/sandbox:0.1.12"
+supervisor_image = "quay.io/ai-openshell/supervisor:0.1.12"
+image_pull_policy = "if_not_present"
+sandbox_label = "wallet_assistant"
+app_armor_profile = "Unconfined"
+grpc_endpoint = "http://127.0.0.1:17670" # the published port: the supervisors use the network of the host

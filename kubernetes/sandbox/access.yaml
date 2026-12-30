@@ -1,0 +1,14 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: sandboxes }
+rules:
+  - { apiGroups: [extensions.agents.x-k8s.io], resources: [sandboxclaims], verbs: [create, get, list, watch, patch, delete] }
+  - { apiGroups: [extensions.agents.x-k8s.io], resources: [sandboxwarmpools, sandboxtemplates], verbs: [get, list, watch] }
+  - { apiGroups: [agents.x-k8s.io], resources: [sandboxes], verbs: [get, list, watch] }
+  - { apiGroups: [""], resources: [pods], verbs: [get, list, watch] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: sandboxes }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: sandboxes }
+subjects: [{ kind: ServiceAccount, name: app }]

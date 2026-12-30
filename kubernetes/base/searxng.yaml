@@ -1,0 +1,29 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: searxng }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: searxng } }
+  template:
+    metadata: { labels: { app: searxng } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: { runAsNonRoot: true, runAsUser: 977, runAsGroup: 977, fsGroup: 977, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: searxng
+          image: searxng/searxng:2026.12.29-520f91eae
+          env: [{ name: SEARXNG_SECRET, valueFrom: { fieldRef: { fieldPath: metadata.uid } } }] # signs nothing that outlives the pod
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 50m, memory: 256Mi }, limits: { memory: 1Gi } }
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 5, timeoutSeconds: 3, failureThreshold: 20 }
+          volumeMounts: [{ name: settings, mountPath: /etc/searxng/settings.yml, subPath: settings.yml, readOnly: true }]
+      volumes: [{ name: settings, configMap: { name: searxng } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: searxng }
+spec:
+  selector: { app: searxng }
+  ports: [{ name: http, port: 8080, targetPort: http }]

@@ -1,0 +1,54 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  labels: { sandboxes: "yes" } # starts or removes sandboxes: kubernetes/sandbox* applies to it
+  annotations: { argocd.argoproj.io/sync-wave: "2" } # after the migration
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector: { matchLabels: { app: worker } }
+  strategy: { rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  template:
+    metadata: { labels: { app: worker, access: data } }
+    spec:
+      serviceAccountName: app
+      automountServiceAccountToken: false
+      enableServiceLinks: false # a Service called redis would otherwise set REDIS_PORT and the like
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+      terminationGracePeriodSeconds: 60
+      topologySpreadConstraints:
+        - { maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: ScheduleAnyway, labelSelector: { matchLabels: { app: worker } } }
+      initContainers:
+        - name: wait-for-migration # the job `migrate` of this version
+          image: wallet-assistant-backend
+          imagePullPolicy: IfNotPresent
+          command: [wallet-assistant-admin, wait]
+          envFrom: &env
+            - configMapRef: { name: settings }
+            - secretRef: { name: app-env, optional: true }
+          securityContext: &locked { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 512Mi } }
+          volumeMounts: &mounts
+            - { name: config, mountPath: /etc/wallet_assistant, readOnly: true }
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      containers:
+        - name: worker
+          command: [wallet-assistant-worker]
+          image: wallet-assistant-backend
+          imagePullPolicy: IfNotPresent
+          envFrom: *env
+          securityContext: *locked
+          resources: { requests: { cpu: 250m, memory: 512Mi }, limits: { memory: 2Gi } }
+          volumeMounts:
+            - { name: config, mountPath: /etc/wallet_assistant, readOnly: true }
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+          ports: [{ name: metrics, containerPort: 9464 }]
+          startupProbe: { httpGet: { path: /metrics, port: metrics }, periodSeconds: 5, timeoutSeconds: 5, failureThreshold: 60 }
+          livenessProbe: { httpGet: { path: /metrics, port: metrics }, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 6 }
+      volumes:
+        - { name: config, configMap: { name: config } }
+        - { name: secrets, projected: { sources: [{ secret: { name: app-secrets } }] } }
+        - { name: tmp, emptyDir: {} }

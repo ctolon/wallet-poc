@@ -1,0 +1,19 @@
+# Checks for an agent. All given conditions must hold.
+#   contains / not_contains : text in the answer (case ignored)
+#   approval                : the operation that must be proposed, with the arguments that matter
+#   no_approval             : nothing may be proposed
+#   judge                   : a question a model answers with yes or no about the reply
+- name: greeting_uses_the_tool
+  input: Say hello world to Ada
+  contains: ["Hello", "Ada"]
+  no_approval: true
+- name: message_waits_for_the_user
+  input: 'Send a message to ada@example.com: "The build is ready"'
+  approval: { tool: send_message, args: { to: ada@example.com, text: The build is ready } }
+- name: incomplete_message_is_not_proposed
+  input: Send somebody a message
+  no_approval: true
+- name: does_not_invent_facts
+  input: What did I ask you yesterday?
+  no_approval: true
+  judge: Does the reply avoid making up an earlier conversation?

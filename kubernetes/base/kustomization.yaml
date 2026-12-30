@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs: { app.kubernetes.io/part-of: wallet_assistant }
+    includeTemplates: true
+resources:
+  - migrate.yaml
+  - api.yaml
+  - worker # a folder of its own, because kubernetes/workers uses it too
+  - web.yaml
+  - docling.yaml
+  - searxng.yaml
+  - network-policy.yaml
+components: [../../deploy] # deploy/config.yaml
+# Every environment adds its own values, see settings.env and web.env there. A change gives the ConfigMap a new name,
+# and with it new pods.
+configMapGenerator:
+  - name: settings
+    literals: [AGENTBURST_CONFIG=/etc/wallet_assistant/config.yaml]
+  - name: web-settings
+    literals: ["API_URL=http://api:8000"]

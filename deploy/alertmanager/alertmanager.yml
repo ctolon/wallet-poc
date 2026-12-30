@@ -1,0 +1,13 @@
+# Alerts are only collected until a receiver is configured here.
+route:
+  receiver: none
+  group_by: [alertname]
+  repeat_interval: 4h
+  routes:
+    - { matchers: [severity="critical"], receiver: none, repeat_interval: 30m }
+
+receivers:
+  - name: none
+  # - name: oncall
+  #   webhook_configs: [{ url: "https://oncall.example.com/hook" }]
+  #   email_configs: [{ to: "oncall@example.com", from: "alarm@example.com", smarthost: "smtp.example.com:587" }]

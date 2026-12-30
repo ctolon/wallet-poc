@@ -1,0 +1,41 @@
+groups:
+  - name: wallet_assistant
+    rules:
+      - alert: ActionOutcomeUnknown
+        # The gauge comes from the ledger, so it also covers calls whose process died.
+        expr: max(agentburst_actions_open) > 0 or sum(increase(agentburst_actions_total{outcome="unknown"}[10m])) > 0
+        labels: { severity: critical }
+        annotations: { summary: "A call to another system has no confirmed result. List them with `wallet-assistant-admin actions` and close them with `settle`." }
+      - alert: ServiceDown
+        expr: up{job="wallet_assistant"} == 0 or absent(up{service="api"}) or absent(up{service="worker"})
+        for: 1m
+        labels: { severity: critical }
+        annotations: { summary: "The API or worker is not reachable." }
+      - alert: DependencyDown
+        expr: min by (name) (agentburst_dependency_up) == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations: { summary: "{{ $labels.name }} does not answer." }
+      - alert: RunsFailing
+        expr: sum(rate(agentburst_runs_total{status="failed"}[5m])) / sum(rate(agentburst_runs_total[5m])) > 0.1
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "More than 10% of runs fail." }
+      - alert: HttpErrors
+        expr: sum(rate(agentburst_http_requests_total{status=~"5.."}[5m])) / sum(rate(agentburst_http_requests_total[5m])) > 0.02
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "More than 2% of requests end in a server error." }
+      - alert: SignInsRefused
+        expr: sum by (method) (increase(agentburst_sign_ins_refused_total[10m])) > 100
+        labels: { severity: warning }
+        annotations: { summary: "Many wrong keys, tokens or passwords: somebody guesses, or a client has an old key." }
+      - alert: RunsSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(agentburst_run_seconds_bucket{status="succeeded"}[10m]))) > 60
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "5% of runs take longer than a minute." }
+      - alert: JobErrors
+        expr: sum by (kind) (increase(agentburst_jobs_total{outcome="error"}[10m])) >= 3
+        labels: { severity: warning }
+        annotations: { summary: "Workers fail to take jobs; check the database and the dead-letter queue." }

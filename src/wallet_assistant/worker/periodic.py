@@ -1,0 +1,95 @@
+"""Work that repeats. Add your own to `periodic`; `worker.jobs` in the configuration changes when each one runs."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
+from croniter import croniter
+
+from wallet_assistant.bootstrap import Container
+from wallet_assistant.domain.models import now
+
+
+@dataclass(frozen=True)
+class Periodic:
+    name: str
+    run: Callable[[], Awaitable[Any]]
+    every: float | str
+    """Seconds, or a cron expression in UTC."""
+
+
+def periodic(c: Container) -> list[Periodic]:
+    """Several processes may run these at the same time, so each step must claim what it works on in the database."""
+
+    async def recovery() -> None:
+        """Takes over work whose process died."""
+        await c.runs.recover()
+        await c.knowledge.recover()
+        await c.webhooks.recover()
+
+    async def cleanup() -> None:
+        async with c.uow() as uow:
+            await uow.idempotency.delete(created_at__lt=now() - timedelta(hours=24))
+            await uow.credentials.delete(expires_at__lt=now())
+            await uow.spent_tokens.delete(created_at__lt=now() - timedelta(hours=24))
+            await uow.webhook_deliveries.delete(
+                status=["delivered", "failed"], created_at__lt=now() - timedelta(days=30)
+            )
+            await uow.commit()
+        await c.images.cleanup()
+
+    async def retention() -> None:
+        days = c.settings.retention.conversation_days
+        while days and await c.threads.purge(now() - timedelta(days=days)):
+            pass
+
+    return [
+        Periodic("recovery", recovery, max(c.settings.runs.lease_seconds / 3, 1)),
+        Periodic("reconciliation", c.actions.reconcile, 60),
+        *([Periodic("document_sources", c.sources.start_due, 15)] if c.settings.features.rag else []),
+        Periodic("schedules", c.schedules.start_due, 5),
+        *(
+            [Periodic("conversation_messages", c.messages.deliver_all, 5)]
+            if c.settings.features.conversation_messages
+            else []
+        ),
+        Periodic("retention", retention, 3600),
+        Periodic("cleanup", cleanup, 3600),
+    ]
+
+
+_WEEKDAYS = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
+
+
+def _trigger(every: float | str) -> Any:
+    if not isinstance(every, str):
+        return IntervalTrigger(seconds=every)  # type: ignore[arg-type]  # fractions work
+    fields = every.split()
+    if (
+        len(fields) == 5 and fields[4] != "*"
+    ):  # APScheduler counts weekdays from Monday, cron from Sunday; names mean the same to both
+        days = croniter.expand(every)[0][4]
+        fields[4] = "*" if "*" in days else ",".join(_WEEKDAYS[int(d) % 7] for d in days)
+    return CronTrigger.from_crontab(" ".join(fields), timezone=UTC)
+
+
+def scheduler(jobs: list[Periodic], times: dict[str, float | str]) -> AsyncIOScheduler:
+    """Not started yet. A step that is still running is not started a second time, and missed times are made up for once."""
+    if unknown := set(times) - {j.name for j in jobs}:
+        raise ValueError(
+            f"worker.jobs names unknown jobs: {', '.join(sorted(unknown))}; there are: {', '.join(j.name for j in jobs)}"
+        )
+    out = AsyncIOScheduler(
+        timezone=UTC, job_defaults={"max_instances": 1, "coalesce": True, "misfire_grace_time": None}
+    )
+    for j in jobs:
+        every = times.get(j.name, j.every)
+        first: dict[str, Any] = {} if isinstance(every, str) else {"next_run_time": datetime.now(UTC)}
+        out.add_job(j.run, _trigger(every), id=j.name, name=j.name, **first)
+    return out

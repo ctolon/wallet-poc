@@ -1,0 +1,10 @@
+# Runs the commands of agents in pods of agent-sandbox, which must be installed: pool.yaml says how.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources: [pool.yaml, access.yaml]
+patches:
+  - target: { kind: Deployment, labelSelector: "sandboxes=yes" }
+    path: app.yaml
+  - target: { kind: SandboxTemplate, name: sandboxes }
+    patch: | # the application may connect
+      - { op: replace, path: /spec/networkPolicy/ingress, value: [{ from: [{ podSelector: { matchLabels: { access: data } } }] }] }

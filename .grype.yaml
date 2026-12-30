@@ -1,0 +1,5 @@
+# Findings in the images that do not reach this project, each with its reason. Read by the workflow security.
+ignore:
+  - vulnerability: GO-2026-7051
+    package: { name: golang.org/x/net, location: /usr/local/bin/kubectl }
+    reason: kubectl 1.38.0 is the newest and only talks to the cluster you configured; needs a hostile host name

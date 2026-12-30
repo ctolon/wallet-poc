@@ -1,0 +1,159 @@
+# PostgreSQL, Redis and what you chose, with one server each and no passwords.
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: postgres, annotations: { argocd.argoproj.io/sync-wave: "-1" } }
+spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 10Gi } } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: postgres, annotations: { argocd.argoproj.io/sync-wave: "-1" } } # before the migration
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: postgres } }
+  strategy: { type: Recreate } # two servers must not share the volume
+  template:
+    metadata: { labels: { app: postgres, tier: data } }
+    spec:
+      hostname: postgres
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: postgres
+          image: pgvector/pgvector:pg18
+          env:
+            - { name: POSTGRES_USER, value: "wallet_assistant" }
+            - { name: POSTGRES_DB, value: "wallet_assistant" }
+            - { name: POSTGRES_PASSWORD_FILE, value: "/run/secrets/postgres_password" }
+          ports: [{ containerPort: 5432 }]
+          readinessProbe: { tcpSocket: { port: 5432 }, periodSeconds: 3, failureThreshold: 60 }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql }
+            - { name: password, mountPath: /run/secrets, readOnly: true }
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: postgres } }
+        - { name: password, secret: { secretName: app-secrets, items: [{ key: postgres_password, path: postgres_password }] } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: postgres, annotations: { argocd.argoproj.io/sync-wave: "-1" } }
+spec:
+  publishNotReadyAddresses: true # some of them look up their own name while they start
+  selector: { app: postgres }
+  ports:
+    - { name: p5432, port: 5432 }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: redis, annotations: { argocd.argoproj.io/sync-wave: "-1" } }
+spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 10Gi } } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: redis, annotations: { argocd.argoproj.io/sync-wave: "-1" } } # before the migration
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: redis } }
+  strategy: { type: Recreate } # two servers must not share the volume
+  template:
+    metadata: { labels: { app: redis, tier: data } }
+    spec:
+      hostname: redis
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: redis
+          image: redis:8-alpine
+          args: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+          ports: [{ containerPort: 6379 }]
+          readinessProbe: { tcpSocket: { port: 6379 }, periodSeconds: 3, failureThreshold: 60 }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: redis } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: redis, annotations: { argocd.argoproj.io/sync-wave: "-1" } }
+spec:
+  publishNotReadyAddresses: true # some of them look up their own name while they start
+  selector: { app: redis }
+  ports:
+    - { name: p6379, port: 6379 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: ceph, annotations: { argocd.argoproj.io/sync-wave: "-1" } } # before the migration
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: ceph } }
+  strategy: { type: Recreate } # two servers must not share the volume
+  template:
+    metadata: { labels: { app: ceph, tier: data } }
+    spec:
+      hostname: ceph
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: ceph
+          image: quay.io/ceph/demo:latest-squid
+          env:
+            - { name: MON_IP, value: "127.0.0.1" }
+            - { name: CEPH_PUBLIC_NETWORK, value: "0.0.0.0/0" }
+            - { name: CEPH_DEMO_UID, value: "wallet_assistant" }
+            - { name: CEPH_DEMO_ACCESS_KEY, value: "wallet-assistant-access" }
+            - { name: CEPH_DEMO_SECRET_KEY, value: "wallet-assistant-secret" }
+            - { name: RGW_NAME, value: "ceph" }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe: { tcpSocket: { port: 8080 }, periodSeconds: 3, failureThreshold: 60 }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/ceph }
+      volumes:
+        - { name: data, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: ceph, annotations: { argocd.argoproj.io/sync-wave: "-1" } }
+spec:
+  publishNotReadyAddresses: true # some of them look up their own name while they start
+  selector: { app: ceph }
+  ports:
+    - { name: p8080, port: 8080 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: vault, annotations: { argocd.argoproj.io/sync-wave: "-1" } } # before the migration
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: vault } }
+  strategy: { type: Recreate } # two servers must not share the volume
+  template:
+    metadata: { labels: { app: vault, tier: data } }
+    spec:
+      hostname: vault
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: vault
+          image: hashicorp/vault:2.2.3
+          env:
+            - { name: VAULT_DEV_ROOT_TOKEN_ID, value: "dev-only" }
+            - { name: SKIP_SETCAP, value: "true" }
+          ports: [{ containerPort: 8200 }]
+          readinessProbe: { tcpSocket: { port: 8200 }, periodSeconds: 3, failureThreshold: 60 }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: vault, annotations: { argocd.argoproj.io/sync-wave: "-1" } }
+spec:
+  publishNotReadyAddresses: true # some of them look up their own name while they start
+  selector: { app: vault }
+  ports:
+    - { name: p8200, port: 8200 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: data }
+spec:
+  podSelector: { matchLabels: { tier: data } }
+  ingress: [{ from: [{ podSelector: { matchLabels: { access: data } } }, { podSelector: { matchLabels: { tier: data } } }] }]

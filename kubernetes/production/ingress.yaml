@@ -1,0 +1,13 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+    # cert-manager.io/cluster-issuer: letsencrypt
+spec:
+  # ingressClassName: traefik # without it the default class. Answers are streamed: the controller must not buffer them
+  tls: [{ hosts: [chat.example.com], secretName: web-tls }]
+  rules:
+    - host: chat.example.com
+      http: { paths: [{ path: /, pathType: Prefix, backend: { service: { name: web, port: { number: 3000 } } } }] }

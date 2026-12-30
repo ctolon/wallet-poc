@@ -1,0 +1,7 @@
+# The dashboard for kubernetes/monitoring. The sidecar of Grafana finds it by the label.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+configMapGenerator:
+  - name: grafana-dashboard
+    files: [dashboards/wallet_assistant.json]
+    options: { labels: { grafana_dashboard: "1" } }

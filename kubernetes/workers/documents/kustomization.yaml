@@ -1,0 +1,13 @@
+# Reads and indexes documents
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+nameSuffix: -documents
+resources: [../../base/worker]
+labels:
+  - { pairs: { role: documents }, includeSelectors: true }
+patches:
+  - target: { kind: Deployment }
+    patch: |
+      - { op: add, path: /spec/template/spec/containers/0/command/-, value: documents }
+      - { op: replace, path: /spec/replicas, value: 1 }
+      - { op: remove, path: /metadata/labels/sandboxes } # runs no agents

@@ -1,0 +1,26 @@
+# The application only: PostgreSQL, Redis and the other services are yours, their addresses are in settings.env.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: wallet-assistant-production
+resources:
+  - namespace.yaml
+  - ../base
+  - scaling.yaml
+  - ingress.yaml
+  # - external-secrets.yaml # creates app-secrets and app-env from your secret manager; else create both by hand
+components:
+  - ../sandbox-pods # commands of agents in pods of this namespace; or ../sandbox for agent-sandbox
+  # - ../workers # put it first: one Deployment for each role; `replicas` below then takes worker-runs
+  # - ../monitoring # needs the Prometheus Operator in the cluster
+patches: # the database is there already, so a migration that fails twice is wrong: stop the release soon
+  - target: { kind: Job, name: migrate }
+    patch: |
+      - { op: replace, path: /spec/backoffLimit, value: 1 }
+configMapGenerator:
+  - { name: settings, behavior: merge, envs: [settings.env] }
+  - { name: web-settings, behavior: merge, envs: [web.env] }
+images: # a new version: change newTag, commit, and Argo CD does the rest
+  - { name: wallet-assistant-backend, newName: registry.example.com/wallet-assistant-backend, newTag: 0.1.0 }
+  - { name: wallet-assistant-web, newName: registry.example.com/wallet-assistant-web, newTag: 0.1.0 }
+replicas:
+  - { name: worker, count: 2 } # each does runs.worker_concurrency jobs at a time

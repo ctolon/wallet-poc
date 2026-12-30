@@ -1,0 +1,8 @@
+# Lets kubernetes/ use the files of this folder, so that Compose and Kubernetes share one configuration.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+configMapGenerator:
+  - name: config
+    files: [config.yaml]
+  - name: searxng
+    files: [settings.yml=searxng.yml]

@@ -1,0 +1,18 @@
+# Where the commands of agents may connect to. Nobody may connect to them: base/network-policy.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: sandbox-closed } # sandbox.network: false
+spec:
+  podSelector: { matchLabels: { wallet_assistant.network: none } }
+  policyTypes: [Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: sandbox-open } # sandbox.network: true gives the internet, not the cluster or the networks around it
+spec:
+  podSelector: { matchLabels: { wallet_assistant.network: open } }
+  policyTypes: [Egress]
+  egress:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } } }]
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10] } }]

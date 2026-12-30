@@ -1,0 +1,23 @@
+# One container for each role of the worker instead of one that does everything. In .env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.workers.yml
+# `docker compose up -d --scale worker=3` gives the answers of agents more room.
+
+x-part: &part
+  extends: { file: docker-compose.yml, service: worker }
+  networks: { data: { aliases: [worker] }, edge: } # Prometheus asks the name `worker` for all of them
+
+services:
+  worker:
+    command: wallet-assistant-worker runs
+
+  worker-documents:
+    <<: *part
+    command: wallet-assistant-worker documents
+
+  worker-webhooks:
+    <<: *part
+    command: wallet-assistant-worker webhooks
+
+  worker-scheduler: # hands jobs to the queue and starts what repeats
+    <<: *part
+    command: wallet-assistant-worker scheduler

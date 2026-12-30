@@ -1,0 +1,214 @@
+# Application settings. JSON works as well: AGENTBURST_CONFIG names the file, and AGENTBURST_SECRETS an optional second one of the
+# same form for secrets, such as {"llm": {"models": {"default": {"api_key": "..."}}}}. Any value can be overridden by an environment variable: a.b.c is A__B__C.
+# Secrets are references: env:NAME, file:/path, vault:path#field, aws:name#field. All settings: docs/configuration.md
+
+# This file is for Docker Compose (make up). `make dev` puts deploy/config.dev.yaml on top of it, which swaps the adapters for SQLite and folders.
+
+features:
+  mcp: true # the wallet, see mcp_servers below
+  hitl: true # tools that change something ask the user first, see hitl below
+  debug: true # reasoning, tool calls and results are visible, with a switch in the chat to hide them. false: people only ever see "Thinking"
+  images: true # pictures in messages; the model has to understand them
+  guardrails: true
+  pii_masking: true # the model gets <IBAN_1> instead of the number; people see the number
+
+  # Memory. Every conversation always remembers itself. This switch is about what is known from one conversation to the next:
+  #   true:  the assistant keeps notes about the user (save_memory) and can look into their earlier conversations
+  #   false: only the conversation; a new one starts with nothing
+  # Without touching this file: FEATURES__MEMORY=false in app.env, then `make up` or `make dev` again.
+  memory: true
+
+  rag: false # answers from documents, see embedding and knowledge below
+  rate_limit: false # limits per user, see rate_limit below
+
+  # In the code, switched off:
+  speech: false # speaking and listening, see speech below
+  openai_compat: false
+  agui: false
+  a2a: false
+  mcp_server: false # /mcp, see docs/clients.md
+  web_search: false # the tools web_search and fetch_page
+  schedules: false
+  webhooks: false
+  langfuse: false
+  mlflow: false # prompts from the MLflow Prompt Registry, see docs/prompts.md
+  live_config: false # change settings and skills while the application runs, see docs/live-configuration.md
+  conversation_messages: false # conversations of one user can write to each other, see docs/sessions.md
+
+auth:
+  methods: [api_key] # any of api_key, jwt, oidc, oauth2 and basic, side by side. [] lets everyone in, for development only
+  api_key_pepper: file:/run/secrets/api_key_pepper
+  # oidc: { issuer: https://idp.example.com/realms/main, audience: wallet_assistant } # finds the keys by itself
+  # jwt: # one of jwks_url, public_key (PEM) and secret (HS256)
+  #   public_key: file:/run/secrets/jwt_public_key
+  #   issuer: https://idp.example.com
+  #   audience: wallet_assistant
+  # oauth2: { introspection_url: https://idp.example.com/introspect, client_id: wallet_assistant, client_secret: env:OAUTH2_CLIENT_SECRET }
+  # basic: { users: { ada: { password_hash: env:ADA_PASSWORD_HASH, scopes: [admin] } } } # hash: wallet-assistant-admin hash-password
+
+# api: # what a browser may do; the web application needs none of this
+#   cors_origins: [https://app.example.com]
+#   allowed_hosts: [api.example.com, api, localhost] # api: how the web application calls it; localhost: health checks
+#   serve: [agents, conversations] # only these parts, for a process of its own; everything when left out, see docs/operations.md
+# server: { implementation: uvicorn, processes: 1, loop: auto } # or granian; more processes on one large machine
+# worker: # the roles of this process, and when jobs repeat: seconds, or cron in UTC
+#   roles: [runs]
+#   jobs: { retention: "0 3 * * *" }
+
+# live_config: # with the feature; database keeps changes for all processes
+#   backend: database # or filesystem with a path, memory
+#   sections: [agents, guardrails, quota, rate_limit, retention] # hitl, llm and mcp_servers only when administrators may decide where data goes
+# mlflow:
+#   tracking_uri: http://mlflow:5000
+#   prompts: { tone: house-style@production } # snippet: prompt in MLflow
+
+security:
+  encryption_key: file:/run/secrets/encryption_key
+  # keys: { store: database } # the application makes the keys, encryption_key or a KMS locks them: docs/how-to/keep-keys-in-a-kms.md
+
+database:
+  url: file:/run/secrets/database_url
+
+redis:
+  url: redis://redis:6379/0
+
+llm:
+  default: default
+  models:
+    default:
+      provider: litellm
+      model: "go-deepseek-flash"
+      api_key: env:LLM_API_KEY # set it in app.env
+      base_url: http://host.docker.internal:4039/v1 # the LiteLLM of this machine
+    # Name more models here; an agent picks one with `model` and others with `fallback_models`.
+    # external: false   says that a model runs inside your organisation, so personal data is not masked for it
+
+# Documents: set features.rag to true, choose one of the two below, and add documents under Knowledge bases in the admin console.
+# Then give the assistant the tool search_knowledge and the knowledge base, on its page in the console.
+embedding: # 1. no model: finds the same words, not the same meaning
+  provider: hash
+  dimensions: 256
+# embedding: # 2. Qwen3 Embedding on a vLLM server of your own
+#   provider: openai_compatible
+#   model: Qwen/Qwen3-Embedding-4B
+#   base_url: http://host.docker.internal:8001/v1
+#   external: false # it runs with you, so nothing is masked for it
+#   dimensions: 1024 # the model has 2560; pgvector indexes up to 2000, so it is asked for fewer
+#   send_dimensions: true # start vLLM with --hf-overrides '{"is_matryoshka": true}'
+#   query_prefix: "Instruct: Given a question about a digital wallet, retrieve passages that answer it\nQuery:"
+# When you change from one to the other, name a new vector.collection below and index the documents again.
+
+# features.images: people can send pictures. The model has to understand them.
+images: { unmasked: true } # an external model may see them, although personal data in them cannot be masked
+
+# features.speech: people can speak and listen. Any service with OpenAI's audio API, see docs/how-to/add-images-and-speech.md
+# speech:
+#   transcription: { base_url: "http://speaches:8000/v1", model: Systran/faster-whisper-small }
+#   synthesis: { base_url: "http://speaches:8000/v1", model: speaches-ai/Kokoro-82M-v1.0-ONNX, voice: af_heart, external: false }
+
+# --- adapters: every one of the template is in the code, docs/adapters.md lists them ---
+queue: { backend: postgres }
+eventbus: { backend: postgres } # or redis, for more people at once; add `redis` to COMPOSE_PROFILES in .env
+rate_limit: { backend: memory } # or redis, shared by all processes. Counts only with features.rate_limit
+vector: { backend: pgvector, url: "file:/run/secrets/database_url" } # another embedding: add collection: passages_v2
+# Index type, pool, timeout, TLS and more: docs/vector-stores.md. A more careful search: search_params: { ef_search: 100 }
+storage: # Ceph, through its S3 interface. The one in docker-compose.yml is a demo that forgets everything when it stops
+  backend: s3
+  bucket: wallet-assistant-files
+  region: us-east-1
+  endpoint_url: http://ceph:8080
+  access_key: wallet-assistant-access
+  secret_key: wallet-assistant-secret
+# knowledge:
+#   parser: { url: http://docling:5001 } # for scans, pictures and old Office formats; add `docling` to COMPOSE_PROFILES in .env
+#   chunks: { size: 1200, overlap: 150 }
+#   language: english # finds other forms of a word as well
+#   sources: # places that a knowledge base follows, see docs/how-to/add-a-document-source.md
+#     handbook: { type: s3, knowledge_base: Handbook, bucket: company-docs, path: handbook, every_minutes: 60 }
+# rerank: { url: https://api.example.com/v2/rerank, model: <model>, api_key: env:RERANK_API_KEY }
+
+# Which tools ask the user before they run. The exact name wins, then the first pattern that fits; what no rule names asks when it
+# changes something. More: docs/security.md
+hitl:
+  tools:
+    "mcp:wallet/freeze_card": { required: true, decisions: [approve, reject], expires_in_seconds: 600 }
+    "mcp:wallet/get_cards": { required: true, decisions: [approve, reject], expires_in_seconds: 600 } # false: cards are shown without asking
+    "mcp:wallet/*": { required: false }
+
+agents:
+  # The assistant that a new installation starts with. Later changes: the admin console, or /v1/agents.
+  seed:
+    system_prompt: |
+      You are the assistant of a digital wallet app. You help {{ user_id }} with their own wallet: balances, transactions, spending, cards, limits and account details. Today is {{ date }}.
+
+      - Everything about the wallet comes from the wallet tools. Look it up before you answer, also when it was mentioned earlier. Never guess an amount, a date or a status.
+      - For totals use get_spending_summary instead of adding up yourself.
+      - The tools already know who is asking. You cannot see anybody else's wallet; say so when asked.
+      - You can freeze and unfreeze a card. You cannot send money, pay bills or change limits; say so and explain where the numbers they need are.
+      - Write amounts with their currency, such as €1,240.50. Money that left the wallet is negative in the data; write it without the sign when the words already say it.
+      - Write categories as words: eating out, not eating_out.
+      - Answer first, then the details that matter. Use a table for three or more rows of transactions, otherwise a sentence or two.
+      - Mention something unusual when you come across it, such as a declined payment or the same charge twice, and leave the decision to the user.
+      - Save a preference only when the user states one. Never save amounts, card or account numbers.
+      - Do not give investment, tax or legal advice.
+    tools: [get_profile, get_balances, get_cards, list_transactions, get_spending_summary, freeze_card, save_memory, forget_memory, search_conversations, read_conversation, search_knowledge, ask_user]
+    subagents: []
+    planning: false
+    files: none
+    long_term_memory: false
+    skills: []
+    code_interpreter: []
+    sandbox: false
+
+#   Also under agents, what all agents share, see docs/harness.md:
+#   variables: { company: Example Ltd } # for prompts such as {{ company }}
+#   snippets: { tone: Answer briefly. } # for {% include "tone" %}
+#   forward_headers: [x-tenant-id] # headers of the client that your own tools may read
+# guardrails:
+#   blocked_output: ["(?i)internal use only"]
+#   redact: [{ pattern: "ACC-[0-9]+", replacement: "[account]", places: [tools, output] }]
+#   checks: [internal_links] # your own, from src/wallet_assistant/agent_runtime/guards/own
+#   models: # models that judge, see docs/harness.md
+#     injection: { type: classifier, url: "http://injection-guard:80/predict", labels: { INJECTION: 0.8 }, external: false, places: [input, tools] }
+#   output: stream # whole: send nothing before the complete answer has passed
+# skills:
+#   sources: [{ type: github, repository: example/skills, token: env:SKILLS_TOKEN }] # besides src/wallet_assistant/skills
+web_search:
+  provider: searxng
+  url: http://searxng:8080
+  # allowed_hosts: [example.com] # the only pages the agent may open
+
+# quota: { tokens_per_day: 200000 } # per user
+# retention: { conversation_days: 90 }
+
+sandbox:
+  provider: docker
+  network: false
+  # keep: conversation # or run, or persistent: the files outlive the machine
+  # headers_as_env: { x-tenant-id: TENANT_ID } # headers of the client as variables of the commands
+  # policy: { user: "0", read_only: false, environment: { PIP_INDEX_URL: https://pypi.example.com/simple } } # more freedom for development
+
+a2a:
+  public_url: http://localhost:8000 # the address other agents reach this service at
+  # peers: # other A2A agents, each offered as the tool ask_<name>
+  #   travel: { url: https://travel.example.com, description: Plans trips, read_only: true }
+
+# The wallet: wallet-mcp/server.py, with made-up data for four people. It learns who is asking from the header X-Wallet-User
+# (name.surname), which the client sends with its request and the assistant passes on.
+mcp_servers:
+  wallet:
+    url: http://wallet-mcp:8100/mcp
+    tools: [get_profile, get_balances, get_cards, list_transactions, get_spending_summary, freeze_card]
+    forward_headers: [x-wallet-user]
+    timeout: 20
+
+# More servers go beside `wallet`:
+#   docs: { url: "https://mcp.example.com/mcp", tools: [search_docs], read_only: true }
+#   crm: { url: "https://crm.example.com/mcp", tools: [find_customer], forward_headers: [authorization] }
+#   calendar: # every user signs in there: docs/how-to/connect-accounts-of-users.md
+#     url: https://calendar.example.com/mcp
+#     tools: [list_events]
+#     resources: ["calendar://shared/*"]
+#     prompts: ["plan_*"]
+#     elicitation: true # the server may ask the user during a call
+#     auth: { type: oauth, redirect_uri: "https://app.example.com/mcp/callback" }

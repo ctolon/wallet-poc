@@ -1,0 +1,11 @@
+# Runs the commands of agents in ordinary pods beside the application. The cluster needs nothing installed.
+#
+# Two things to know: Kubernetes cannot limit `exec` to the sandboxes, so the application gets it for every pod of this
+# namespace; keep other workloads out of it. And ordinary pods share the kernel of the node: for code you do not trust
+# set SANDBOX__RUNTIME to a RuntimeClass such as gvisor.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources: [access.yaml, network-policy.yaml]
+patches:
+  - target: { kind: Deployment, labelSelector: "sandboxes=yes" }
+    path: app.yaml
