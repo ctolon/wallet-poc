@@ -316,7 +316,7 @@ sequenceDiagram
   participant R as RecallService
   participant D as Database
   A->>R: search_conversations("refund of the bike")
-  R->>D: newest answers of this user, agents.recall_runs at most
+  R->>D: newest answers of this user in the days asked for, agents.recall_runs at most
   D-->>R: encrypted, decrypted here
   R->>R: rank with BM25, leave out this conversation
   R-->>A: date, extracts, conversation_id
@@ -324,7 +324,7 @@ sequenceDiagram
   R-->>A: questions and answers, oldest first
 ```
 
-The search runs in the process, because messages are encrypted in the database and cannot be indexed there. It matches words, not meaning, and looks only at finished answers. All of it is limited to the user of the run. An agent has the four tools only if its `tools` name them. Which kind to use, several at once, and one of your own: [memory.md](memory.md).
+The search runs in the process, because messages are encrypted in the database and cannot be indexed there. It looks only at finished answers. Words, dates and meaning: [memory.md](memory.md#earlier-conversations). All of it is limited to the user of the run. An agent has the four tools only if its `tools` name them. Which kind to use, several at once, and one of your own: [memory.md](memory.md).
 
 ## Guardrails
 

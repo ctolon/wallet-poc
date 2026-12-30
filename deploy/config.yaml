@@ -17,6 +17,9 @@ features:
   #   false: only the conversation; a new one starts with nothing
   # Without touching this file: FEATURES__MEMORY=false in app.env, then `make up` or `make dev` again.
   memory: true
+  # Earlier conversations are found by words and dates. true: also by meaning ("supermarket" finds "groceries"), with the model
+  # under `embedding` below. It needs a real model there; `hash` only knows words. More: docs/memory.md
+  semantic_recall: false
 
   rag: false # answers from documents, see embedding and knowledge below
   rate_limit: false # limits per user, see rate_limit below
@@ -88,11 +91,12 @@ llm:
 embedding: # 1. no model: finds the same words, not the same meaning
   provider: hash
   dimensions: 256
-# embedding: # 2. Qwen3 Embedding on a vLLM server of your own
+# embedding: # 2. Qwen3 Embedding on a vLLM server, or any other service with OpenAI's API
 #   provider: openai_compatible
 #   model: Qwen/Qwen3-Embedding-4B
-#   base_url: http://host.docker.internal:8001/v1
-#   external: false # it runs with you, so nothing is masked for it
+#   base_url: https://embeddings.example.com/v1 # on this machine: http://host.docker.internal:8001/v1, with `make dev` http://localhost:8001/v1
+#   api_key: env:EMBEDDING_API_KEY # set it in app.env; leave it out when the service asks for none
+#   external: true # it is outside: numbers of cards, accounts and phones and e-mail addresses are masked. false: it runs with you
 #   dimensions: 1024 # the model has 2560; pgvector indexes up to 2000, so it is asked for fewer
 #   send_dimensions: true # start vLLM with --hf-overrides '{"is_matryoshka": true}'
 #   query_prefix: "Instruct: Given a question about a digital wallet, retrieve passages that answer it\nQuery:"
@@ -136,6 +140,11 @@ hitl:
     "mcp:wallet/*": { required: false }
 
 agents:
+  timezone: UTC # where the users are, such as Europe/Istanbul: decides what "today" and "yesterday" are
+  refuse_in_notes: [secrets, personal_data, amounts] # never kept as a note, whatever the model decides
+  recall_results: 5 # how many earlier exchanges a search gives the assistant at most
+  recall_runs: 300 # how many of the newest answers of a user are searched
+  # recall_min_score: 0.3 # with semantic_recall: how alike an earlier answer has to be, depends on the model
   # The assistant that a new installation starts with. Later changes: the admin console, or /v1/agents.
   seed:
     system_prompt: |

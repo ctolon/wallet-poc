@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import operator
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterable
 from contextlib import asynccontextmanager
 from datetime import datetime
 from enum import StrEnum
@@ -95,6 +95,9 @@ class SqlRepository[T]:
         query = query.order_by(order, id_) if ascending else query.order_by(order.desc(), id_.desc())
         return [self._load(r) for r in (await self._conn.execute(query)).mappings()]
 
+    def loaded(self, rows: Iterable[Any]) -> list[T]:
+        return [self._load(r) for r in rows]
+
     async def cas(self, id: str, expect: dict[str, Any], **changes: Any) -> T | None:
         query = (
             self._table.update()
@@ -137,6 +140,7 @@ class SqlUnitOfWork:
         self.api_keys = repo(t.api_keys, m.ApiKey)
         self.audit_logs = repo(t.audit_logs, m.AuditLog)
         self.memories = repo(t.memories, m.Memory)
+        self.run_vectors = repo(t.run_vectors, m.RunVector)
         self.spent_tokens = repo(t.spent_tokens, m.SpentTokens)
         self.images = repo(t.images, m.Image)
         self.feedback = repo(t.feedback, m.Feedback)
@@ -167,6 +171,17 @@ class SqlUnitOfWork:
             sa.select(t.outbox).order_by(t.outbox.c.created_at).limit(limit).with_for_update(skip_locked=True)
         )
         return [m.OutboxMessage(**r) for r in (await self._conn.execute(query)).mappings()]
+
+    async def runs_without_vector(self, model: str, limit: int) -> list[m.Run]:
+        r, v = t.runs.c, t.run_vectors.c
+        has = sa.exists().where(v.run_id == r.id, v.model == model)
+        query = (
+            sa.select(t.runs)
+            .where(r.status == m.RunStatus.SUCCEEDED, ~r.ephemeral, ~has)
+            .order_by(r.created_at.desc())
+            .limit(limit)
+        )
+        return self.runs.loaded((await self._conn.execute(query)).mappings())
 
     async def last_audit(self) -> m.AuditLog | None:
         found = await self.audit_logs.find(limit=1, order_by="seq")

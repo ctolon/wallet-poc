@@ -12,6 +12,7 @@ import re
 from functools import lru_cache
 from string import Formatter
 from typing import Any, Literal, Self, get_args
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import (
@@ -28,6 +29,10 @@ Decision = Literal["approve", "reject"]
 class Features(BaseModel):
     hitl: bool = Field(default=True, description="Tools that change something ask the user first")
     rag: bool = Field(default=True, description="Knowledge bases: upload, indexing, `search_knowledge`")
+    semantic_recall: bool = Field(
+        default=False,
+        description="`search_conversations` also finds what means the same, with the model under `embedding`",
+    )
     memory: bool = Field(
         default=True,
         description="The tools save_memory, forget_memory, search_conversations and read_conversation, and /v1/memories",
@@ -820,6 +825,14 @@ class AgentSettings(BaseModel):
         default=[], description="Headers of the client that your own tools find in ctx.client_headers"
     )
     max_memories: int = Field(default=100, ge=1, description="Notes that `save_memory` keeps for each user")
+    refuse_in_notes: list[Literal["secrets", "personal_data", "amounts"]] = Field(
+        default=["secrets", "personal_data"],
+        description="What `save_memory` refuses, whatever the model decides: passwords and keys, numbers and addresses that name a person, amounts of money",
+    )
+    timezone: str = Field(
+        default="UTC",
+        description="Where the users are, such as Europe/Istanbul: decides what `date` in a prompt is, and which day an earlier conversation belongs to",
+    )
     max_message_hops: int = Field(
         default=4,
         ge=1,
@@ -831,11 +844,32 @@ class AgentSettings(BaseModel):
         le=2000,
         description="How many of the user's newest answers `search_conversations` looks through",
     )
+    recall_results: int = Field(
+        default=5,
+        ge=1,
+        le=50,
+        description="How many earlier exchanges `search_conversations` returns at most",
+    )
+    recall_min_score: float = Field(
+        default=0.3,
+        ge=-1,
+        le=1,
+        description="With features.semantic_recall: how alike (cosine) an earlier answer has to be. The right value depends on the embedding model",
+    )
     max_schedules: int = Field(default=20, ge=1, description="Schedules of each user")
     seed: dict[str, Any] = Field(
         default={},
         description="Fields of the first agent that `wallet-assistant-admin seed` sets differently",
     )
+
+    @field_validator("timezone")
+    @classmethod
+    def _known(cls, name: str) -> str:
+        try:
+            ZoneInfo(name)
+        except (ValueError, OSError, KeyError):
+            raise ValueError(f"unknown time zone '{name}'") from None
+        return name
 
     @field_validator("summary_prompt")
     @classmethod
@@ -1715,7 +1749,7 @@ def check_production(s: Settings, *, single_process: bool = False) -> None:
         problems.append(
             "vector.tls_verify is off, so the certificate of the vector store is not checked; name its authority in tls.ca_file"
         )
-    if f.rag and s.embedding.provider == "hash":
+    if (f.rag or (f.memory and f.semantic_recall)) and s.embedding.provider == "hash":
         problems.append("the hash embedding is for development only")
     if not single_process and f.live_config and s.live_config.backend == "memory":
         problems.append("live_config.backend memory does not work across processes")

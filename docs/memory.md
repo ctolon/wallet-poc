@@ -93,6 +93,8 @@ sequenceDiagram
 
 A note is one sentence about a user. `save_memory` writes it, `forget_memory` removes it, and all notes of the user are part of every answer through the context source `notes`. `agents.max_memories` is the limit for each user. Users see and delete them with `/v1/memories`.
 
+The model decides when to save, the code decides what may be saved. `agents.refuse_in_notes` lists what is refused: `secrets` (passwords, codes, keys), `personal_data` (numbers of cards, accounts and phones, e-mail addresses) and `amounts` of money. These are patterns: they catch the usual forms, not every way to write a secret. When a preference changes, `save_memory` puts the new note in the place of the old one, which it names in `replaces`.
+
 Notes belong to the user, not to the agent: every agent with these tools reads and writes the same ones. That is what you want for "prefers short answers". For facts that only one agent should know, give the others no memory tools, or write [a memory of your own](how-to/add-a-memory.md#a-memory-of-your-own).
 
 ## Memory files
@@ -126,7 +128,43 @@ They are in the database, in a [SQLite file](persistence.md#everything-in-sqlite
 
 ## Earlier conversations
 
-Nothing has to be saved for this layer. The agent searches the finished answers of the user, newest `agents.recall_runs` first, and reads a whole conversation when an extract fits. It matches words, not meaning. How the search works: [harness.md](harness.md#memory).
+Nothing has to be saved for this layer. The agent searches the finished answers of the user, newest `agents.recall_runs` first, and reads a whole conversation when an extract fits. The way through the code: [harness.md](harness.md#memory).
+
+| Question | How it is found |
+|---|---|
+| "What did I ask last?" | an empty `query`: the newest answers |
+| "What did we talk about last week?" | `after` and `before`, both days included |
+| "What was that about the blue bicycle?" | the words, ranked with BM25 |
+| "I asked about looking after a plant", and the word was cactus | the meaning, with `features.semantic_recall` |
+
+Days are those of `agents.timezone`, and so is `{{ date }}` in prompts. The dates narrow the search in the database, so a week long ago is found even when more than `agents.recall_runs` answers came after it. The agent gets the best `agents.recall_results`, 5 unless you change it, and can read the whole conversation of each.
+
+### By meaning
+
+`features.semantic_recall` adds the model under `embedding`. Any service with OpenAI's API works, such as vLLM: a hosted one, or one on this machine. Only the address differs.
+
+```yaml
+features: { semantic_recall: true }
+embedding:
+  provider: openai_compatible
+  model: Qwen/Qwen3-Embedding-4B
+  base_url: https://embeddings.example.com/v1 # or http://host.docker.internal:8001/v1
+  api_key: env:EMBEDDING_API_KEY
+  dimensions: 1024
+  send_dimensions: true # start vLLM with --hf-overrides '{"is_matryoshka": true}'
+  external: true # false when it runs inside your organisation
+agents: { recall_min_score: 0.3 }
+```
+
+- The job `conversation_vectors` of the worker embeds new answers every 15 seconds, and old conversations when the feature is switched on. Until then an answer is found by its words.
+- Words and meaning are both searched and the two rankings joined, because names and numbers are found better by words.
+- When the service does not answer within five seconds, the search goes on with words alone.
+- Vectors are encrypted, in the table `run_vectors`, and deleted with their conversation. They need no vector store.
+- What users wrote and what they were answered goes to this service. With `external: true` card, account, identity and phone numbers and e-mail addresses are masked first; names and amounts are not.
+- After a change of `model`, `dimensions` or `document_prefix` everything is embedded again by itself. When the model behind the same name changes, empty `run_vectors`.
+- `agents.recall_min_score` depends on the model. Try some questions and raise it when unrelated conversations are found.
+- The provider `hash` only knows words, so it adds nothing here, and production refuses it.
+
 
 ## Export, deletion, limits
 

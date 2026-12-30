@@ -78,6 +78,7 @@ The files must be on a local disk that all processes of the machine see, such as
 | `tool_executions` | The action ledger. Has no foreign key, so it outlives the conversation | `result` |
 | `outbox`, `queue_jobs` | Jobs on their way; the second one is the queue `postgres` | |
 | `memories` | Notes of `save_memory` | `text` |
+| `run_vectors` | What the search by meaning compares, one row per answer; deleted with it | `vector` |
 | `schedules` | Runs by cron expression | `input` |
 | `feedback` | Scores and comments | `comment` |
 | `api_keys` | Hashes with a pepper, never the keys | |

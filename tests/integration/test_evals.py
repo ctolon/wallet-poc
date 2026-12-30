@@ -10,7 +10,7 @@ from tests.conftest import Client, postgres_only, running
 from tests.integration.test_api import make_agent
 from tests.integration.test_knowledge import _kb
 from wallet_assistant.domain.models import Webhook
-from wallet_assistant.evals.runner import evaluate
+from wallet_assistant.evals.runner import evaluate, load_cases
 
 CASES = """
 - {name: good, input: Say hello world to Ada, contains: ["Ada"], no_approval: true}
@@ -27,8 +27,13 @@ async def test_cases_are_checked_and_reported(api: Client, make_settings: Any, t
     assert len(report["wrong"]["problems"]) == 2
 
 
-async def test_built_in_cases_pass_with_the_scripted_model(api: Client, make_settings: Any) -> None:
-    assert await evaluate(make_settings(), "assistant", None, None)
+async def test_built_in_cases_pass_with_the_scripted_model(
+    api: Client, make_settings: Any, tmp_path: Path
+) -> None:
+    """Those without the wallet, whose server is not running here."""
+    cases = [x.model_dump() for x in load_cases(None) if not x.headers]
+    (tmp_path / "c.yaml").write_text(json.dumps(cases))
+    assert len(cases) == 5 and await evaluate(make_settings(), "assistant", tmp_path / "c.yaml", None)
 
 
 @postgres_only

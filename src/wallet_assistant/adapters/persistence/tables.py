@@ -124,6 +124,9 @@ audit_logs = _table(
 )  # fmt: skip
 
 memories = _table("memories", _text("user_id", index=True), _secret("text"))
+run_vectors = _table(  # what the search by meaning compares; gone with the run
+    "run_vectors", _text("run_id", sa.ForeignKey("runs.id", ondelete="CASCADE"), unique=True, index=True), _text("user_id", index=True), _text("model"), _secret("vector"),
+)  # fmt: skip
 spent_tokens = _table(
     "spent_tokens", _text("user_id", index=True), sa.Column("tokens", sa.BigInteger, nullable=False)
 )

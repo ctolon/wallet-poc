@@ -113,6 +113,8 @@ class Container:
     webhooks: WebhookService
     health: dict[str, Any]
     """Readiness checks by dependency name."""
+    recall: RecallService | None = None
+    """Embeds finished answers, with features.semantic_recall."""
 
 
 @asynccontextmanager
@@ -203,6 +205,8 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
         await storage.start()
         closing(storage)
         embedder = load("embedding", settings.embedding.provider)(settings.embedding)
+        e = settings.embedding  # vectors of another model, length or prefix cannot be compared
+        meaning = f"{e.provider}/{e.model}/{e.dimensions}/{e.document_prefix}"
         vectors = load("vector", settings.vector.backend if f.rag else "memory")(settings.vector)
         await vectors.start(embedder.dimensions)
         closing(vectors)
@@ -291,9 +295,21 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
         async def made_from(s: Settings) -> PydanticAgentRuntime:
             tools = Registry(fixed)
             if f.memory:
-                builtin.register_memory(
-                    tools, uow, s.agents.max_memories, RecallService(uow, s.agents.recall_runs)
+                about_recall: dict[str, Any] = {}
+                if f.semantic_recall:
+                    about_recall = {
+                        "embed": embedder.embed,
+                        "model": meaning,
+                        "min_score": s.agents.recall_min_score,
+                    }
+                recall = RecallService(
+                    uow,
+                    s.agents.recall_runs,
+                    s.agents.timezone,
+                    results=s.agents.recall_results,
+                    **about_recall,
                 )
+                builtin.register_memory(tools, uow, s.agents.max_memories, recall, s.agents.refuse_in_notes)
             servers = McpServers(s.mcp_servers if f.mcp else {}, CredentialStore(uow))
             if f.mcp:
                 await mcp_tools.register(tools, servers, f.hitl, s.retries.tools)
@@ -382,4 +398,6 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
         if kept or prompts:
             closing(live)
             await live.start()
+        if f.memory and f.semantic_recall:
+            container.recall = RecallService(uow, 0, embed=embedder.embed, model=meaning)
         yield container

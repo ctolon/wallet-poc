@@ -62,6 +62,7 @@ The tables are written from the code by `docs/tables.py`, and a test compares th
 |---|---|---|---|
 | `features.hitl` | true or false | `true` | Tools that change something ask the user first |
 | `features.rag` | true or false | `true` | Knowledge bases: upload, indexing, `search_knowledge` |
+| `features.semantic_recall` | true or false | `false` | `search_conversations` also finds what means the same, with the model under `embedding` |
 | `features.memory` | true or false | `true` | The tools save_memory, forget_memory, search_conversations and read_conversation, and /v1/memories |
 | `features.openai_compat` | true or false | `true` | /v1/chat/completions and /v1/models |
 | `features.agui` | true or false | `true` | /v1/agents/{id}/agui |
@@ -447,8 +448,12 @@ What all agents share. Everything else belongs to the agent itself: agent_runtim
 | `agents.code_seconds` | number, at least 1 | `5` | Time limit of the code interpreter |
 | `agents.forward_headers` | list of text | empty | Headers of the client that your own tools find in ctx.client_headers |
 | `agents.max_memories` | number, at least 1 | `100` | Notes that `save_memory` keeps for each user |
+| `agents.refuse_in_notes` | list of `secrets` or `personal_data` or `amounts` | `["secrets", "personal_data"]` | What `save_memory` refuses, whatever the model decides: passwords and keys, numbers and addresses that name a person, amounts of money |
+| `agents.timezone` | text | `UTC` | Where the users are, such as Europe/Istanbul: decides what `date` in a prompt is, and which day an earlier conversation belongs to |
 | `agents.max_message_hops` | number, at least 1 | `4` | How many messages in a row conversations may cause among themselves, with features.conversation_messages |
 | `agents.recall_runs` | number, at least 0, at most 2000 | `300` | How many of the user's newest answers `search_conversations` looks through |
+| `agents.recall_results` | number, at least 1, at most 50 | `5` | How many earlier exchanges `search_conversations` returns at most |
+| `agents.recall_min_score` | number, at least -1, at most 1 | `0.3` | With features.semantic_recall: how alike (cosine) an earlier answer has to be. The right value depends on the embedding model |
 | `agents.max_schedules` | number, at least 1 | `20` | Schedules of each user |
 | `agents.seed` | map of any value | empty | Fields of the first agent that `wallet-assistant-admin seed` sets differently |
 

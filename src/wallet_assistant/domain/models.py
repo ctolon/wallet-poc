@@ -283,6 +283,18 @@ class Memory:
 
 
 @dataclass
+class RunVector:
+    """The meaning of one question and its answer, for the search in earlier conversations."""
+
+    run_id: str
+    user_id: str
+    model: str
+    vector: str
+    id: str = field(default_factory=new_id)
+    created_at: datetime = field(default_factory=now)
+
+
+@dataclass
 class ConversationMessage:
     """From one conversation of a user to another."""
 

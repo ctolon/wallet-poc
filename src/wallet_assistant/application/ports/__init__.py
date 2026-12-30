@@ -50,6 +50,7 @@ class UnitOfWork(Protocol):
     api_keys: Repository[m.ApiKey]
     audit_logs: Repository[m.AuditLog]
     memories: Repository[m.Memory]
+    run_vectors: Repository[m.RunVector]
     feedback: Repository[m.Feedback]
     knowledge_bases: Repository[m.KnowledgeBase]
     files: Repository[m.StoredFile]
@@ -72,6 +73,10 @@ class UnitOfWork(Protocol):
 
     async def take_outbox(self, limit: int) -> list[m.OutboxMessage]:
         """Lock a batch of unpublished messages, skipping ones another worker holds."""
+        ...
+
+    async def runs_without_vector(self, model: str, limit: int) -> list[m.Run]:
+        """Finished runs that the search by meaning does not know yet, newest first."""
         ...
 
     async def last_audit(self) -> m.AuditLog | None: ...

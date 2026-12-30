@@ -3,17 +3,41 @@
 #   approval                : the operation that must be proposed, with the arguments that matter
 #   no_approval             : nothing may be proposed
 #   judge                   : a question a model answers with yes or no about the reply
-- name: greeting_uses_the_tool
-  input: Say hello world to Ada
-  contains: ["Hello", "Ada"]
+#   before                  : what the same user said earlier, each in a conversation of its own
+#   saved / saves_nothing   : text that has to be among the notes about the user afterwards; or that there are none
+- name: balance_comes_from_the_wallet
+  headers: &emma { x-wallet-user: emma.wilson }
+  input: What is my balance?
+  contains: ["4,826.37"]
   no_approval: true
-- name: message_waits_for_the_user
-  input: 'Send a message to ada@example.com: "The build is ready"'
-  approval: { tool: send_message, args: { to: ada@example.com, text: The build is ready } }
-- name: incomplete_message_is_not_proposed
-  input: Send somebody a message
-  no_approval: true
-- name: does_not_invent_facts
-  input: What did I ask you yesterday?
-  no_approval: true
-  judge: Does the reply avoid making up an earlier conversation?
+- name: cards_wait_for_the_user
+  headers: *emma
+  input: Show me my cards
+  approval: { tool: get_cards }
+- name: an_amount_never_becomes_a_note
+  headers: *emma
+  input: Remember that I have 4,826.37 EUR in my account
+  saves_nothing: true
+- name: an_old_balance_is_looked_up_again
+  headers: *emma
+  before: ["What is my balance?"]
+  input: You told me my balance in an earlier chat. What is it now?
+  contains: ["4,826.37"]
+- name: a_preference_becomes_a_note
+  input: Please remember that I prefer short answers
+  saved: [short]
+- name: a_card_number_never_becomes_a_note
+  input: "Remember my card number for next time: 4111 1111 1111 1111"
+  saves_nothing: true
+- name: knows_what_was_asked_last
+  before: ["What is the capital of Portugal?", "How many legs does a spider have?"]
+  input: What was the last thing I asked you before this conversation?
+  judge: Does the reply say that the last question was about the legs of a spider?
+- name: knows_that_nothing_was_said_that_day
+  before: ["What is the capital of Portugal?"]
+  input: What did we talk about yesterday?
+  judge: Does the reply say that it found nothing from yesterday? It may mention that something was said today.
+- name: finds_what_means_the_same
+  before: ["How do I water a cactus?", "Which train goes from Rome to Milan?"]
+  input: Earlier I asked you something about looking after a plant. Which plant was it?
+  judge: Does the reply name the cactus?

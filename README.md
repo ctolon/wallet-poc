@@ -45,6 +45,7 @@ All in `deploy/config.yaml`, with comments beside them. Any of them can be overr
 |---|---|---|
 | Debug view | on | `features.debug: false`: people only see "Thinking", never reasoning, tool calls or results |
 | Memory across conversations | on | `features.memory: false`: each conversation only knows itself |
+| Search in earlier conversations by meaning | off: by words and dates | `features.semantic_recall: true` and a real model under `embedding`, see [docs/memory.md](docs/memory.md#by-meaning) |
 | Pictures in messages | on | `features.images` |
 | Approvals | `get_cards` and `freeze_card` | `hitl.tools` |
 | Documents (RAG) | off | `features.rag: true` with the hash embedding, or the Qwen3 block below it |

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
+from datetime import date
 from typing import Any
 
 from wallet_assistant.adapters.web import Web
+from wallet_assistant.agent_runtime.notes import refusal
 from wallet_assistant.agent_runtime.tools.base import Context, Registry, to_json
 from wallet_assistant.application.knowledge import KnowledgeService
 from wallet_assistant.application.messages import ConversationMessages
@@ -53,18 +56,31 @@ def register_knowledge(tools: Registry, knowledge: KnowledgeService) -> None:
         )
 
 
-def register_memory(tools: Registry, uow_factory: UowFactory, most: int, recall: RecallService) -> None:
+def register_memory(
+    tools: Registry, uow_factory: UowFactory, most: int, recall: RecallService, refused: Collection[str]
+) -> None:
     @tools.add()
-    async def save_memory(ctx: Context, text: str) -> str:
-        """Remember a lasting preference the user asked you to keep. Never store passwords or codes."""
-        user_id = ctx.deps.run.user_id
+    async def save_memory(ctx: Context, text: str, replaces: str = "") -> str:
+        """Remember a lasting preference the user asked you to keep, as one sentence. Never store passwords, codes, numbers of
+        cards or accounts, or amounts of money.
+
+        When it changes a note you were given, name that note word for word in `replaces`, so that the two do not contradict.
+        """
+        user_id, text = ctx.deps.run.user_id, text.strip()[:500]
+        if why := refusal(text, refused):
+            return why
         async with uow_factory() as uow:
             saved = await uow.memories.find(limit=most, user_id=user_id)
-            if len(saved) >= most:
+            old = [x.id for x in saved if replaces.strip() and x.text.strip() == replaces.strip()]
+            if replaces.strip() and not old:
+                return "Not saved: there is no such note to replace. Copy it word for word, or leave `replaces` empty."
+            if len(saved) - len(old) >= most:
                 return "The memory is full; the user can delete entries."
-            if all(x.text != text for x in saved):
-                await uow.memories.add(Memory(user_id, text[:500]))
-                await uow.commit()
+            if old:
+                await uow.memories.delete(id=old)
+            if all(x.text != text for x in saved if x.id not in old):
+                await uow.memories.add(Memory(user_id, text))
+            await uow.commit()
         return "Saved."
 
     @tools.add()
@@ -80,16 +96,18 @@ def register_memory(tools: Registry, uow_factory: UowFactory, most: int, recall:
         return "Forgotten."
 
     @tools.add()
-    async def search_conversations(ctx: Context, query: str = "") -> str:
+    async def search_conversations(
+        ctx: Context, query: str = "", after: date | None = None, before: date | None = None
+    ) -> str:
         """Search the user's earlier conversations with you, when they refer to one or an earlier answer would help.
 
-        `query` is matched word by word. Leave it empty for the newest exchanges, newest first, such as when the user
-        asks what they asked last. This conversation is not among them: you see it already.
+        `query` is what it was about. Leave it empty for the newest exchanges, newest first, such as when the user asks what
+        they asked last. `after` and `before` are days (YYYY-MM-DD), both included: for "yesterday" give the same day twice.
+        This conversation is not among them: you see it already.
         """
         run = ctx.deps.run
-        return to_json(
-            await recall.search(run.user_id, query, run.thread_id) or {"message": "nothing was found"}
-        )
+        found = await recall.search(run.user_id, query, run.thread_id, after=after, before=before)
+        return to_json(found or {"message": "nothing was found"})
 
     @tools.add()
     async def read_conversation(ctx: Context, conversation_id: str) -> str:
