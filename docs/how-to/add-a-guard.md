@@ -60,7 +60,19 @@ class Length:
         return Verdict(blocked=len(text) > 5000, category="length")
 ```
 
-Add its name to `type` of `ModelGuard` in `config/settings.py`, and a line to `judges()` in `agent_runtime/guards/models.py`. A verdict with `text` offers another text; it counts with `action: change`.
+Then connect it:
+
+1. Add its name to `type` of `ModelGuard` in `config/settings.py`.
+2. Every type but `classifier` needs a `model` from `llm.models`. When yours has none, let it through in both places that check this in the same file: `ModelGuard._complete` and `Settings.check`.
+3. Create it in `judges()` in `agent_runtime/guards/models.py`, before the line that looks up the model:
+
+   ```python
+           if s.type == "length":
+               out[name] = Length()
+               continue
+   ```
+
+A verdict with `text` offers another text. It counts with `action: change`, which `ModelGuard._complete` allows only for two APIs of `classifier`: add your type there too.
 
 A service of its own, in any language, is often the better place: [connect-a-guardrail-service.md](connect-a-guardrail-service.md).
 

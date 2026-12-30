@@ -62,15 +62,29 @@ uv run wallet-assistant-admin migrate                       # and try it
 docker stop schema
 ```
 
-Read the file before you commit it. A renamed column looks like one that was dropped and one that was added, and that loses its content.
+The files are numbered. 0001 to 0003 belong to the template, so your first one is `0004_…`. Read the file before you commit it. A renamed column looks like one that was dropped and one that was added, and that loses its content.
 
 - **Never change a migration that has run somewhere.** Write another one.
 - **Only add** in a release: a new column with a default or `NULL`, a new table. Old processes still run while the new ones start. Remove a column one release later.
 - SQLite, for development, has no migrations: start with a new file.
 
+Describe the table and its columns in `ABOUT` in `docs/database.py`; `id` and `created_at` can be left out. Then write [database.md](../database.md) again, or `tests/unit/test_database_docs.py` fails:
+
+```sh
+uv run python docs/database.py
+```
+
 ## 5. Data of a user
 
-A table with a `user_id` belongs into `export` and `erase` in `src/wallet_assistant/application/threads.py`, or a request for deletion leaves something behind. Here rows go with their run, but one more line keeps that visible:
+A table with a `user_id` belongs into `export` and `erase` in `src/wallet_assistant/application/threads.py`, or a request for deletion leaves something behind. In `export`:
+
+```python
+            out["bookmarks"] = [
+                {"run_id": b.run_id, "label": b.label, "created_at": b.created_at} for b in await _all(uow.bookmarks, user_id=user)
+            ]
+```
+
+In `erase`. Here rows go with their run, but one more line keeps that visible:
 
 ```python
             await uow.bookmarks.delete(user_id=user)

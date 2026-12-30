@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, date, datetime, timedelta
+from typing import Any
 
 import pytest
 
 from tests.conftest import Client
 from tests.integration.test_api import make_agent
 from wallet_assistant.agent_runtime.notes import Notes, noted
+from wallet_assistant.agent_runtime.tools.base import Registry
+from wallet_assistant.agent_runtime.tools.builtin import register_memory
 from wallet_assistant.application.recall import RecallService
 from wallet_assistant.config.settings import AgentSettings
 from wallet_assistant.domain.models import Run, now
@@ -37,7 +40,7 @@ async def test_search_by_meaning(api: Client, user: str) -> None:
     food = await api.ask(h, "How much went to groceries?")
     await api.ask(h, "Is the lamp on?")
     owner = (await _runs(api, food["thread_id"]))[0].user_id
-    recall = RecallService(uow, 300, embed=model.embed, model="one", min_score=0.3)
+    recall = RecallService(uow, AgentSettings(), model.embed, "one", 0.3)
 
     async def found(service: RecallService, query: str) -> list[str]:
         return [x["conversation_id"] for x in await service.search(owner, query, "")]
@@ -46,7 +49,7 @@ async def test_search_by_meaning(api: Client, user: str) -> None:
     assert await recall.index() >= 2
     assert await recall.index() == 0
     assert await found(recall, "supermarket") == [food["thread_id"]]
-    assert await found(RecallService(uow, 300), "supermarket") == []
+    assert await found(RecallService(uow, AgentSettings()), "supermarket") == []
     assert await recall.search(f"{owner}-other", "supermarket", "") == []
     async with uow() as u:
         run = (await _runs(api, food["thread_id"]))[0]
@@ -55,7 +58,7 @@ async def test_search_by_meaning(api: Client, user: str) -> None:
     model.broken = True  # the service is away: words still work
     assert await found(recall, "groceries") == [food["thread_id"]]
     model.broken = False
-    other = RecallService(uow, 300, embed=model.embed, model="two", min_score=0.3)
+    other = RecallService(uow, AgentSettings(), model.embed, "two", 0.3)
     assert await found(other, "supermarket") == []  # vectors of another model are not compared
     await other.index()
     assert await found(other, "supermarket") == [food["thread_id"]]
@@ -75,7 +78,9 @@ async def test_search_by_date(api: Client, user: str) -> None:
     async def found(zone: str, **days: date) -> list[str]:
         return [
             x["conversation_id"]
-            for x in await RecallService(uow, 300, zone).search(run.user_id, "", "", **days)
+            for x in await RecallService(uow, AgentSettings(timezone=zone)).search(
+                run.user_id, "", "", **days
+            )
         ]  # type: ignore[arg-type]
 
     first, second = date(2026, 3, 1), date(2026, 3, 2)
@@ -84,7 +89,7 @@ async def test_search_by_date(api: Client, user: str) -> None:
     assert await found("Europe/Istanbul", after=second, before=second) == [old]
     assert await found("UTC", after=second) == [new]
     assert await found("UTC", before=date.max) == [new, old]
-    one = await RecallService(uow, 300, results=1).search(run.user_id, "", "")
+    one = await RecallService(uow, AgentSettings(recall_results=1)).search(run.user_id, "", "")
     assert [x["conversation_id"] for x in one] == [new]
     agent = await make_agent(api, tools=["search_conversations"])
     asked = await api.ask(
@@ -109,6 +114,57 @@ async def test_notes_are_checked_and_replaced(api: Client, user: str) -> None:
     assert "no such note" in await save(text="Likes lists", replaces="Likes charts")
     assert "Saved" in await save(text="Likes lists", replaces="Likes tables")
     assert await notes() == ["Likes lists"]
+
+
+async def test_reading_a_conversation(api: Client, user: str) -> None:
+    h, uow = api.as_(user), api.c.uow
+    run = await api.ask(h, "question 1")
+    for i in range(2, 8):
+        await api.ask(h, f"question {i}", thread_id=run["thread_id"])
+    async with uow() as u:
+        first = (await u.runs.find(thread_id=run["thread_id"], ascending=True))[0]
+        await u.runs.cas(first.id, {}, created_at=datetime(2026, 3, 1, tzinfo=UTC))
+        await u.commit()
+
+    async def read(settings: AgentSettings | None = None, **where: Any) -> list[int]:
+        got = await RecallService(uow, settings or AgentSettings()).read(
+            first.user_id, first.thread_id, **where
+        )
+        assert all(x["user"] == f"question {x['number']}" for x in got.get("read", []))
+        return [x["number"] for x in got.get("read", [])]
+
+    assert await read() == [1, 2, 3, 4, 5, 6, 7]
+    small = AgentSettings(recall_messages=3)
+    assert (
+        await read(small) == [5, 6, 7]
+        and await read(small, start=1) == [1, 2, 3]
+        and await read(small, start=4) == [4, 5, 6]
+    )
+    assert (
+        await read(start=-1) == [7] and await read(start=-2) == [6, 7] and await read(start=3, most=1) == [3]
+    )
+    assert await read(start=8) == [] and await read(start=-99) == [1, 2, 3, 4, 5, 6, 7]
+    assert await read(day=date(2026, 3, 1), most=1) == [1] and await read(day=date(2026, 3, 2), most=1) == [2]
+    assert await RecallService(uow, AgentSettings()).read(f"{first.user_id}-other", first.thread_id) == {}
+
+
+async def test_recall_can_be_set_otherwise(api: Client) -> None:
+    given: dict[str, Registry] = {}
+    for mode, here in (("one", "never"), ("separate", "always")):
+        tools = Registry()
+        register_memory(
+            tools, api.c.uow, AgentSettings(recall_tools=mode, recall_this_conversation=here), None
+        )  # type: ignore[arg-type]
+        given[mode] = tools
+    assert (
+        given["one"].named(["read_conversation", "gone"]) == ["read_conversation"]
+        and "get_message" not in given["one"]
+    )
+    assert given["separate"].named(["read_conversation", "get_message"]) == [
+        "get_first_message", "get_recent_messages", "get_message", "get_conversation_history",
+    ]  # fmt: skip
+    assert "not among them" in str(given["one"]["search_conversations"].tool.description)
+    assert "found as well" in str(given["separate"]["search_conversations"].tool.description)
 
 
 async def _runs(api: Client, thread_id: str) -> list[Run]:

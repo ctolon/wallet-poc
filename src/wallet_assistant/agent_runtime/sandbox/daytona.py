@@ -37,7 +37,9 @@ class DaytonaSandboxes:
         )
         sandbox = await self._client.create(params)
         await sandbox.process.exec("mkdir -p /workspace || sudo install -d -m 1777 /workspace")
-        return Machine(sandbox=sandbox, client=self._client, working_dir="/workspace")
+        machine = Machine(sandbox=sandbox, client=self._client, working_dir="/workspace")
+        machine.most = self._s.max_transfer_mb * 2**20
+        return machine
 
     async def close(self, machine: Any) -> None:
         await DaytonaSandbox(client=self._client).destroy(machine.ref)

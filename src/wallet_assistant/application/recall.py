@@ -19,16 +19,14 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from wallet_assistant.application.ports import UowFactory
+from wallet_assistant.config.settings import AgentSettings
 from wallet_assistant.domain.errors import Conflict
 from wallet_assistant.domain.models import Run, RunStatus, RunVector
 
 log = logging.getLogger(__name__)
 
 STEM = 6  # endings do not matter: "refund" also finds "refunds"
-EXTRACT = 400
-EMBEDDED = 4000  # characters of a question and of its answer that the embedding service gets
 BATCH = 32
-PATIENCE = 5  # seconds a search waits for the embedding service before it goes on with words alone
 RANKS = 60  # the usual constant for joining two rankings: the higher, the less the first places count
 
 Embed = Callable[[list[str], bool], Awaitable[list[list[float]]]]
@@ -43,20 +41,20 @@ def _said(run: Run) -> str:
     return "\n".join(str(m["content"]) for m in run.input if m["role"] == "user")
 
 
-def _extract(text: str, wanted: set[str]) -> str:
+def _extract(text: str, wanted: set[str], size: int) -> str:
     """The part of a text around the first word that was asked for."""
     at = next((m.start() for m in re.finditer(r"\w{2,}", text) if m[0].casefold()[:STEM] in wanted), 0)
-    start = max(0, at - EXTRACT // 4)
-    return (
-        ("..." if start else "")
-        + text[start : start + EXTRACT]
-        + ("..." if start + EXTRACT < len(text) else "")
-    )
+    start = max(0, at - size // 4)
+    return ("..." if start else "") + text[start : start + size] + ("..." if start + size < len(text) else "")
 
 
 def _unit(vector: list[float]) -> array[float]:
     length = math.sqrt(math.sumprod(vector, vector)) or 1.0
     return array("f", (x / length for x in vector))
+
+
+def _finished(user_id: str, thread_id: str) -> dict[str, Any]:
+    return {"user_id": user_id, "thread_id": thread_id, "status": RunStatus.SUCCEEDED, "ephemeral": False}
 
 
 def _by_words(runs: list[Run], wanted: set[str]) -> list[int]:
@@ -86,21 +84,24 @@ class RecallService:
     def __init__(
         self,
         uow: UowFactory,
-        newest: int,
-        timezone: str = "UTC",
+        settings: AgentSettings,
         embed: Embed | None = None,
         model: str = "",
         min_score: float = 0.0,
-        results: int = 5,
+        embedded: int = 4000,
+        patience: float = 5,
     ) -> None:
-        self._uow, self._newest, self._zone = uow, newest, ZoneInfo(timezone)
-        self._results = results
+        self._uow, self._s, self._zone = uow, settings, ZoneInfo(settings.timezone)
         self._embed, self._model, self._min_score = embed, model, min_score
+        self._embedded, self._patience = embedded, patience
 
     async def search(
         self, user_id: str, query: str, besides: str, after: date | None = None, before: date | None = None
     ) -> list[dict[str, Any]]:
-        """The best matching exchanges outside of the conversation `besides`; the newest without a query. Both days are included."""
+        """The best matching exchanges outside of the conversation `besides`; the newest without a query. Both days are included.
+
+        `number` is the place of an exchange in its conversation, where `read` can begin.
+        """
         when: dict[str, Any] = {}
         if after:
             when["created_at__gte"] = self._midnight(after)
@@ -108,7 +109,11 @@ class RecallService:
             when["created_at__lt"] = self._midnight(before + timedelta(days=1))
         async with self._uow() as uow:
             found = await uow.runs.find(
-                limit=self._newest, user_id=user_id, status=RunStatus.SUCCEEDED, ephemeral=False, **when
+                limit=self._s.recall_runs,
+                user_id=user_id,
+                status=RunStatus.SUCCEEDED,
+                ephemeral=False,
+                **when,
             )
         runs, wanted = [r for r in found if r.thread_id != besides], set(_words(query))
         if not query.strip():
@@ -119,22 +124,31 @@ class RecallService:
                 for place, n in enumerate(ranking):
                     points[n] += 1 / (RANKS + place)  # type: ignore[assignment]  # a Counter also counts fractions
             best = sorted(points, key=lambda n: (-points[n], n))
+        best = best[: self._s.recall_results]
+        async with self._uow() as uow:
+            earlier = [
+                await uow.runs.count(
+                    **_finished(user_id, runs[n].thread_id), created_at__lt=runs[n].created_at
+                )
+                for n in best
+            ]
         return [
             {
                 "conversation_id": runs[n].thread_id,
+                "number": before_it + 1,
                 "date": self._day(runs[n].created_at),
-                "user": _extract(_said(runs[n]), wanted),
-                "assistant": _extract(runs[n].output or "", wanted),
+                "user": _extract(_said(runs[n]), wanted, self._s.recall_extract),
+                "assistant": _extract(runs[n].output or "", wanted, self._s.recall_extract),
             }
-            for n in best[: self._results]
+            for n, before_it in zip(best, earlier, strict=True)
         ]
 
     async def _by_meaning(self, user_id: str, runs: list[Run], query: str) -> list[int]:
         if not self._embed or not runs:
             return []
         try:
-            async with asyncio.timeout(PATIENCE):
-                asked = _unit((await self._embed([query[:EMBEDDED]], True))[0])
+            async with asyncio.timeout(self._patience):
+                asked = _unit((await self._embed([query[: self._embedded]], True))[0])
         except Exception as e:  # whatever the client of the service raises: words still find something
             log.warning("the search by meaning was left out: %s", type(e).__name__)
             return []
@@ -158,7 +172,7 @@ class RecallService:
                 runs = await uow.runs_without_vector(self._model, BATCH)
             if not runs:
                 break
-            texts = [f"{_said(r)[:EMBEDDED]}\n\n{(r.output or '')[:EMBEDDED]}" for r in runs]
+            texts = [f"{_said(r)[: self._embedded]}\n\n{(r.output or '')[: self._embedded]}" for r in runs]
             vectors = await self._embed(texts, False)
             for run, vector in zip(runs, vectors, strict=True):
                 async with self._uow() as uow:
@@ -175,20 +189,49 @@ class RecallService:
                         continue  # deleted meanwhile, or another worker was faster
         return done
 
-    async def read(self, user_id: str, thread_id: str, most: int = 12_000) -> list[dict[str, Any]]:
-        """The exchanges of one conversation, oldest first; the newest are kept when it is long."""
+    async def read(
+        self,
+        user_id: str,
+        thread_id: str,
+        start: int | None = None,
+        day: date | None = None,
+        most: int | None = None,
+    ) -> dict[str, Any]:
+        """Exchanges of one conversation, oldest first and numbered from 1.
+
+        It begins at `start` (-1 is the last one) or at the first of `day`. With neither come the newest that fit.
+        """
+        which, most = (
+            _finished(user_id, thread_id),
+            min(most or self._s.recall_messages, self._s.recall_messages),
+        )
         async with self._uow() as uow:
+            total = await uow.runs.count(**which)
+            if day:
+                start = 1 + await uow.runs.count(**which, created_at__lt=self._midnight(day))
+            first = max(1, total + 1 + start if start < 0 else start) if start is not None else None
             runs = await uow.runs.find(
-                limit=50, user_id=user_id, thread_id=thread_id, status=RunStatus.SUCCEEDED, ephemeral=False
+                limit=most, offset=first - 1 if first else 0, ascending=first is not None, **which
             )
-        out: list[dict[str, Any]] = []
-        for r in runs:
-            said, answer = _said(r)[:4000], (r.output or "")[:4000]
-            most -= len(said) + len(answer)
-            if most < 0 and out:
+        left, longest, out = self._s.recall_characters, self._s.recall_characters // 3, list[dict[str, Any]]()
+        for n, r in enumerate(runs):
+            said, answer = _said(r)[:longest], (r.output or "")[:longest]
+            left -= len(said) + len(answer)
+            if left < 0 and out:
                 break
-            out.insert(0, {"date": self._day(r.created_at), "user": said, "assistant": answer})
-        return out
+            out.append(
+                {
+                    "number": first + n if first else total - n,
+                    "date": self._day(r.created_at),
+                    "user": said,
+                    "assistant": answer,
+                }
+            )
+        return (
+            {"conversation_id": thread_id, "exchanges": total, "read": out if first else out[::-1]}
+            if out
+            else {}
+        )
 
     def _midnight(self, day: date) -> datetime:
         return datetime.combine(day, time(), self._zone)

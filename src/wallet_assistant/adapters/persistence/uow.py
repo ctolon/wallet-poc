@@ -91,15 +91,23 @@ class SqlRepository[T]:
         after: tuple[datetime, str] | None = None,
         ascending: bool = False,
         order_by: str = "created_at",
+        offset: int = 0,
         **where: Any,
     ) -> list[T]:
         order, id_ = self._table.c[order_by], self._table.c.id
-        query = sa.select(self._table).where(*self._where(where)).limit(limit)
+        query = sa.select(self._table).where(*self._where(where)).limit(limit).offset(offset)
         if after:
             place = sa.tuple_(order, id_)
             query = query.where(place > after if ascending else place < after)
         query = query.order_by(order, id_) if ascending else query.order_by(order.desc(), id_.desc())
         return [self._load(r) for r in (await self._conn.execute(query)).mappings()]
+
+    async def count(self, **where: Any) -> int:
+        return (
+            await self._conn.execute(
+                sa.select(sa.func.count()).select_from(self._table).where(*self._where(where))
+            )
+        ).scalar_one()
 
     def loaded(self, rows: Iterable[Any]) -> list[T]:
         return [self._load(r) for r in rows]

@@ -7,7 +7,7 @@ A sandbox is a machine of its own for each conversation, where an agent runs com
 ```yaml
 sandbox:
   provider: docker
-  keep: conversation # run: a new machine for every answer
+  keep: conversation # run: a new machine for every answer. persistent: files stay until the conversation is deleted (docker, pod)
   lifetime_seconds: 3600
   command_seconds: 120
 ```
@@ -55,4 +55,4 @@ Then ask the agent for something that needs it, such as "calculate the checksum 
 
 ## Another provider
 
-A provider is a class that keeps the contract of `SandboxProvider` in `src/wallet_assistant/agent_runtime/sandbox/base.py`: it opens, finds and closes machines. Look at another one in that folder, add it to `PROVIDERS` in the same file, allow its name in `sandbox.provider` in `src/wallet_assistant/config/settings.py` and describe it in `docs/sandbox.md`. `tests/contract/test_sandbox.py` checks what every provider must do.
+A provider is a class that keeps the contract of `SandboxProvider` in `src/wallet_assistant/agent_runtime/sandbox/base.py`: `open` starts a machine or finds the running one with that name, and `close` stops it. `forget` removes the files a machine left behind, and is only needed for `keep: persistent`. Look at another one in that folder and add yours to `PROVIDERS` in the same file. It also goes into `KEEPING` if it can do `keep: persistent`, and into `PLACED` if it follows `sandbox.work_dir` and `temp_dir`. Name its package in `pyproject.toml` as an extra with the name of the provider, allow its name in `sandbox.provider` in `src/wallet_assistant/config/settings.py` and describe it in `docs/sandbox.md`. `tests/contract/test_sandbox.py` checks what every provider must do; `SANDBOX_TEST='{"provider": "yours"}'` says which one to try.

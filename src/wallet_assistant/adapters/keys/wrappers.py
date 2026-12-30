@@ -13,8 +13,6 @@ from wallet_assistant.adapters.persistence.crypto import Cipher
 from wallet_assistant.application.ports import KeyWrapper
 from wallet_assistant.config.settings import Settings
 
-SECONDS = 10  # for one request
-
 
 class ConfigKey:
     """`security.encryption_key`. The old ones still open."""
@@ -38,7 +36,11 @@ class AwsKms:
         import boto3
         from botocore.config import Config
 
-        config = Config(connect_timeout=SECONDS, read_timeout=SECONDS, retries={"mode": "standard"})
+        config = Config(
+            connect_timeout=s.security.keys.timeout,
+            read_timeout=s.security.keys.timeout,
+            retries={"mode": "standard"},
+        )
         self._key = key
         self._client = boto3.client(
             "kms",
@@ -65,7 +67,8 @@ class AzureKeyVault:
         from azure.keyvault.keys import KeyClient
         from azure.keyvault.keys.crypto import CryptographyClient
 
-        who, limits = DefaultAzureCredential(), {"connection_timeout": SECONDS, "read_timeout": SECONDS}
+        seconds = s.security.keys.timeout
+        who, limits = DefaultAzureCredential(), {"connection_timeout": seconds, "read_timeout": seconds}
         if not key.startswith("https://"):
             if not s.azure_secrets.url:
                 raise RuntimeError(
@@ -97,15 +100,15 @@ class GcpKms:
     def __init__(self, s: Settings, key: str) -> None:
         from google.cloud.kms_v1 import KeyManagementServiceClient
 
-        self._key, self._client = key, KeyManagementServiceClient()
+        self._key, self._client, self._seconds = key, KeyManagementServiceClient(), s.security.keys.timeout
 
     def wrap(self, key: bytes) -> tuple[str, str]:
-        reply = self._client.encrypt(name=self._key, plaintext=key, timeout=SECONDS)
+        reply = self._client.encrypt(name=self._key, plaintext=key, timeout=self._seconds)
         return base64.b64encode(reply.ciphertext).decode(), self._key
 
     def unwrap(self, wrapped: str) -> bytes:
         return self._client.decrypt(
-            name=self._key, ciphertext=base64.b64decode(wrapped), timeout=SECONDS
+            name=self._key, ciphertext=base64.b64decode(wrapped), timeout=self._seconds
         ).plaintext
 
 

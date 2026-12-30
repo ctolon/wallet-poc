@@ -31,7 +31,7 @@ from wallet_assistant.agent_runtime.guardrails import guardrails
 from wallet_assistant.agent_runtime.instructions import Instructions
 from wallet_assistant.agent_runtime.javascript import javascript
 from wallet_assistant.agent_runtime.plugins import PLUGINS
-from wallet_assistant.agent_runtime.sandbox.base import SKILLS_AT, with_headers
+from wallet_assistant.agent_runtime.sandbox.base import with_headers
 from wallet_assistant.agent_runtime.state import FileStore
 from wallet_assistant.agent_runtime.steps import current_call
 from wallet_assistant.agent_runtime.tools.base import Context, Registry, retried, to_json
@@ -46,7 +46,9 @@ DELEGATE = "task"
 CODE = "run_code"  # the tool in which Python can call other tools
 SUMMARIZE_AT_TOKENS = 100_000
 SAME_CALL = "You already made this call several times with the same arguments. Change your approach, or tell the user what is blocking you."
-SKILL_FILES = f"The files of your skills are also in the sandbox, in {SKILLS_AT}/<skill>/. Run their scripts from there."
+SKILL_FILES = (
+    "The files of your skills are also in the sandbox, in %s/<skill>/. Run their scripts from there."
+)
 Asks = Callable[[str, dict[str, Any] | None, bool], bool]
 """Name of a tool, its arguments if they are known, and whether the conversation has read text of strangers."""
 
@@ -264,6 +266,7 @@ def _question(ctx: Context) -> str:
 class Harness:
     settings: Settings
     tools: Registry
+    model: Callable[[AgentConfig, str], Model]
     context: ContextBuilder
     files: FileStore
     sandbox: Any = None
@@ -281,7 +284,9 @@ class Harness:
     def check(self, c: AgentConfig) -> None:
         """Refuse names that do not exist here, with the ones that do."""
         used = {t for ts in [c.tools, *(s.tools for s in c.subagents)] for t in ts}
-        models = {x for x in [c.model, *c.fallback_models, *(s.model for s in c.subagents)] if x}
+        models = {
+            x for x in [c.model, c.summary_model, *c.fallback_models, *(s.model for s in c.subagents)] if x
+        }
         known: list[tuple[str, set[str], Any]] = [
             ("tools", used, self.tools),
             ("models", models, self.settings.llm.models),
@@ -334,7 +339,9 @@ class Harness:
 
     def instructions(self, c: AgentConfig, prompt: str, skills: list[str]) -> list[Any]:
         """The prompt and what the user asked to remember, in both forms. Read at every step, so changes count at once."""
-        text = self._instructions.compose(prompt, SKILL_FILES if c.sandbox and skills else "")
+        text = self._instructions.compose(
+            prompt, SKILL_FILES % self.settings.sandbox.skills_at if c.sandbox and skills else ""
+        )
 
         async def filled(ctx: Context) -> str:
             return self._instructions.render(text, ctx.deps.run.user_id)
@@ -366,7 +373,9 @@ class Harness:
         self, c: AgentConfig, model: Model, asks: Asks, *, main: bool, ephemeral: bool, skills: list[str]
     ) -> list[Any]:
         """The first entry is the outermost."""
-        workspace = AgentWorkspace(self.files, c, self._machine(c), [self.library.path(x) for x in skills])
+        workspace = AgentWorkspace(
+            self.files, c, self.settings.agents, self._machine(c), [self.library.path(x) for x in skills]
+        )
         budget = {DELEGATE: c.max_delegations} if main else {}
         stack: list[Any] = [
             AskFirst(asks, workspace, ephemeral, self.approvals, reads_strangers(c, self.approvals)),
@@ -394,7 +403,10 @@ class Harness:
         if "python" in c.code_interpreter:
             from pydantic_ai_harness.code_mode import CodeMode
 
-            limits: Any = {"max_duration_seconds": self.settings.agents.code_seconds}
+            limits: Any = {
+                "max_duration_seconds": self.settings.agents.code_seconds,
+                "max_memory": self.settings.agents.code_memory_mb * 2**20,
+            }
             stack.append(
                 CodeMode(
                     tools=[n for n in c.code_tools if n in reading and not asks(n, None, False)],
@@ -403,10 +415,10 @@ class Harness:
                 )
             )
         if "javascript" in c.code_interpreter:
-            stack.append(Toolset(javascript(self.settings.agents.code_seconds)))
+            stack.append(Toolset(javascript(self.settings.agents)))
         if c.tool_search:
             # The search runs here: masking rebuilds every message, which a provider's own search would not survive.
-            stack.append(ToolSearch(strategy="keywords", tools=[n for n in c.tools if n in self.tools]))
+            stack.append(ToolSearch(strategy="keywords", tools=self.tools.named(c.tools)))
         if main:
             if c.planning:
                 stack.append(Planning(store_resolver=lambda ctx: SavedPlan(self.files, ctx)))
@@ -424,14 +436,15 @@ class Harness:
         """Keeps a long conversation inside the model's context."""
         shared, out = self.settings.agents, []
         own: dict[str, Any] = {"summary_prompt": shared.summary_prompt} if shared.summary_prompt else {}
-        summarize = SummarizingCompaction(model, keep_messages=shared.keep_messages, **own)
+        if cheaper := c.summary_model or shared.summary_model:
+            model = self.model(c, cheaper)
+        at = c.summarize_at_tokens or shared.summarize_at_tokens or SUMMARIZE_AT_TOKENS
+        kept = at * shared.keep_percent // 100 if shared.keep_percent else shared.keep_tokens
+        summarize = SummarizingCompaction(model, keep_messages=shared.keep_messages, keep_tokens=kept, **own)
         if c.clear_tool_results_at_tokens:
             clear = ClearToolResults(keep_pairs=shared.keep_tool_results)
             out += [CompactionThreshold(tokens=c.clear_tool_results_at_tokens, capability=clear), clear]
-        out += [
-            CompactionThreshold(tokens=c.summarize_at_tokens or SUMMARIZE_AT_TOKENS, capability=summarize),
-            summarize,
-        ]
+        out += [CompactionThreshold(tokens=at, capability=summarize), summarize]
         if c.compact_tool:
             out.append(CompactOnRequest())
         return out

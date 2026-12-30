@@ -61,12 +61,13 @@ The rule for each: take what your team already runs and backs up. [adapters.md](
 
 It only carries ids, a few for each answer. Every queue here is faster than the models, so speed is no reason to choose.
 
-- **PostgreSQL**: nothing more to run, and jobs are in the same backup. It is asked five times a second by every worker, which starts to matter with dozens of them.
+- **PostgreSQL**: nothing more to run, and jobs are in the same backup. Every role of every worker asks it five times a second, which starts to matter with dozens of them.
 - **Redis**: when it is there anyway. Switch on its append-only file, or jobs that were waiting are lost when it dies. The scheduler finds such runs again after `runs.lease_seconds`.
 - **NATS**: a small server made for this; three of them for replicas.
 - **Kafka, RabbitMQ**: when your company runs them. Kafka cannot repeat one job alone, so a failing one holds up its neighbours.
 - **SQS, Pub/Sub, Service Bus**: nothing to run, in the cloud where the rest is.
 - **Temporal**: when people should see each job in a web page and start it again. With `temporal_mode: steps` they see every step of an answer, and any worker can go on with the next one: [temporal.md](temporal.md).
+
 ### Event bus
 
 It carries every word of an answer while it is written, so this is the busiest part. Redis and NATS send a reader only the run it asked for. The others spare you a server and are fine for few answers at a time: PostgreSQL writes a transaction for each piece, and with Kafka or RabbitMQ every process reads everything. Nothing here is needed for long; losing it means that open streams end, and clients read the finished answer.
@@ -75,6 +76,7 @@ It carries every word of an answer while it is written, so this is the busiest p
 - Below about a million passages all of them are fast enough, and `pgvector` needs no other server. Beyond that look at the memory an index needs: [vector-stores.md](vector-stores.md).
 - Changing the store or the embedding model later means indexing all documents again. The uploaded files are kept, so nothing has to be uploaded a second time.
 - Files on a disk work as long as every process sees the same folder. With several machines take object storage.
+
 ### Models
 
 - `fallback_models` in an agent helps when a provider fails. Take one from another provider.
@@ -90,6 +92,7 @@ It carries every word of an answer while it is written, so this is the busiest p
 5. Limits for each user: `quota`, `rate_limit`, or the profile `frugal`.
 6. Somebody gets the alerts, and the audit trail has [a second copy](operations.md#a-second-copy).
 7. The application no longer has the Docker socket: [sandbox.md](sandbox.md#a-docker-daemon-of-its-own).
+
 [threat-model.md](threat-model.md) says what is left for you.
 
 ## More users
@@ -106,6 +109,7 @@ Measure first. An answer spends nearly all its time waiting for the model, so a 
 | Many short waits when things are changed | The audit chain | `audit.chains`, [operations.md](operations.md#several-chains) |
 | 503 with few users | `server.max_connections`: an open stream counts as one | Raise it, and the open files of the container |
 | Search is slow | The index, or its memory | [vector-stores.md](vector-stores.md) |
+
 What each part needs to grow:
 
 | Part | How | Keep in mind |

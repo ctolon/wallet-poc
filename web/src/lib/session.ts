@@ -8,11 +8,8 @@ export type UserSession = { userId: string; name?: string; groups?: string[]; st
 export type StaffSession = { apiKey: string; startedAt: number; seenAt: number };
 export type LoginAttempt = { verifier: string; state: string; nonce: string };
 
-const IDLE = 30 * 60;
-const LONGEST = 12 * 60 * 60;
-const RENEW_AFTER = 5 * 60;
 
-async function open<T extends object>(name: string, sameSite: "lax" | "strict", ttl = IDLE): Promise<IronSession<T>> {
+async function open<T extends object>(name: string, sameSite: "lax" | "strict", ttl = config.sessionIdle): Promise<IronSession<T>> {
   const secure = config.siteUrl?.startsWith("https://") ?? false;
   return getIronSession<T>(await cookies(), {
     cookieName: secure ? `__Host-${name}` : name,
@@ -37,12 +34,12 @@ export function begin<T extends { startedAt: number; seenAt: number }>(
 }
 
 export function isOpen(session: { startedAt?: number }): boolean {
-  return session.startedAt !== undefined && seconds() - session.startedAt < LONGEST;
+  return session.startedAt !== undefined && seconds() - session.startedAt < config.sessionLongest;
 }
 
 /** Only in route handlers: pages cannot set cookies. */
 export async function renew(session: IronSession<{ startedAt: number; seenAt: number }>): Promise<void> {
-  if (seconds() - (session.seenAt ?? 0) < RENEW_AFTER) return;
+  if (seconds() - (session.seenAt ?? 0) < config.sessionIdle / 6) return;
   session.seenAt = seconds();
   await session.save();
 }

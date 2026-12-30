@@ -111,7 +111,7 @@ Two more kinds of notes, both off:
 agents: { memory_kinds: [episode, procedure] }
 ```
 
-Then give the agent the tools `save_episode` and `save_procedure`. `forget_memory` removes all kinds. All notes are in every request, so the two limits are also a limit on tokens: 20 episodes of 1500 characters are about 7500 tokens.
+Then give the agent the tools `save_episode` and `save_procedure`. `forget_memory` removes all kinds. Notes are in every request, so the two limits are also a limit on tokens: 20 episodes of 1500 characters, the longest there can be, are about 7500 tokens. A request takes at most 8000 tokens of notes (`agents.context.sources.notes.max_tokens`) and leaves out what is over that, the newest first. Raise it when you raise the limits.
 
 - Use episodes when work goes on over several conversations. For "what did we say about ...", [earlier conversations](#earlier-conversations) are enough and cost nothing until they are asked for.
 - A procedure of one user is not a skill: a skill is written by you and holds for everybody.
@@ -139,7 +139,7 @@ curl -X PUT localhost:8000/v1/memories/settings -H "$KEY" -H "$USER_ID" -H "Cont
 
 ## Memory files
 
-With `files: persistent` the agent has a folder `/memories/` for each user, beside its scratch files. There can be any number of files in it.
+With `files: persistent` the agent has a folder `/memories/` for each user, beside its scratch files. It holds up to `agents.max_files` files, 1000, of `agents.max_file_kb` each.
 
 ```mermaid
 flowchart LR
@@ -168,7 +168,7 @@ They are in the database, in a [SQLite file](persistence.md#everything-in-sqlite
 
 ## Earlier conversations
 
-Nothing has to be saved for this layer. The agent searches the finished answers of the user, newest `agents.recall_runs` first, and reads a whole conversation when an extract fits. The way through the code: [harness.md](harness.md#memory).
+Nothing has to be saved for this layer. The agent searches the finished answers of the user, newest `agents.recall_runs` first, and reads the conversation when an extract fits. The way through the code: [harness.md](harness.md#memory).
 
 | Question | How it is found |
 |---|---|
@@ -177,7 +177,37 @@ Nothing has to be saved for this layer. The agent searches the finished answers 
 | "What was that about the blue bicycle?" | the words, ranked with BM25 |
 | "I asked about looking after a plant", and the word was cactus | the meaning, with `features.semantic_recall` |
 
-Days are those of `agents.timezone`, and so is `{{ date }}` in prompts. The dates narrow the search in the database, so a week long ago is found even when more than `agents.recall_runs` answers came after it. The agent gets the best `agents.recall_results`, 5 unless you change it, and can read the whole conversation of each.
+Days are those of `agents.timezone`, and so is `{{ date }}` in prompts. The dates narrow the search in the database, so a week long ago is found even when more than `agents.recall_runs` answers came after it. The agent gets the best `agents.recall_results`, 5 unless you change it, with `agents.recall_extract` characters of each.
+
+### Read a conversation
+
+Every question with its answer has a number, from 1. `read_conversation` takes the place to begin with, straight from the database:
+
+| Question | Call |
+|---|---|
+| "What was my first message?" | `start: 1` |
+| "What did I say last?" | `start: -1` |
+| "Go on reading" | `start`: the number after the last one that was read |
+| "What did we decide on Monday?" | `day` |
+| none of these | the newest that fit |
+
+One call returns at most `agents.recall_messages` exchanges and `agents.recall_characters` characters, and says how many exchanges there are. Only finished answers count, so a question whose run failed has no number.
+
+Small models sometimes choose better between tools with clear names. With `agents.recall_tools: separate`, agents that have `read_conversation` get `get_first_message`, `get_recent_messages`, `get_message` and `get_conversation_history` instead. That costs four descriptions in every request. The agents themselves stay as they are.
+
+### This conversation after a summary
+
+A summary replaces old messages for the model, not in the database. Once that has happened, the search covers this conversation as well, so the agent can look up the exact words again. `agents.recall_this_conversation` changes it:
+
+| | |
+|---|---|
+| `after_summary` | The default. Before a summary the model sees every message, so finding them twice would only cost tokens |
+| `always` | Also without a summary, such as when `clear_tool_results_at_tokens` or a long context makes a model overlook things |
+| `never` | Only other conversations |
+
+`read_conversation` can read this conversation at any time, unless the setting is `never`.
+
+The agent needs the two tools for this. Without them it knows the summary and nothing else.
 
 ### By meaning
 
@@ -198,21 +228,21 @@ agents: { recall_min_score: 0.3 }
 
 - The job `conversation_vectors` of the worker embeds new answers every 15 seconds, and old conversations when the feature is switched on. Until then an answer is found by its words.
 - Words and meaning are both searched and the two rankings joined, because names and numbers are found better by words.
-- When the service does not answer within five seconds, the search goes on with words alone.
+- When the service does not answer within `agents.recall_seconds`, the search goes on with words alone.
+- The service gets the first `agents.recall_embedded` characters of a question and of its answer. A change counts for new answers; empty `run_vectors` to embed all of them again.
 - Vectors are encrypted, in the table `run_vectors`, and deleted with their conversation. They need no vector store.
 - What users wrote and what they were answered goes to this service. With `external: true` card, account, identity and phone numbers and e-mail addresses are masked first; names and amounts are not.
 - After a change of `model`, `dimensions` or `document_prefix` everything is embedded again by itself. When the model behind the same name changes, empty `run_vectors`.
 - `agents.recall_min_score` depends on the model. Try some questions and raise it when unrelated conversations are found.
 - The provider `hash` only knows words, so it adds nothing here, and production refuses it.
 
-
 ## Export, deletion, limits
 
 | | Conversation | Notes | Memory files | Earlier conversations |
 |---|---|---|---|---|
-| Encrypted | yes | yes | yes | yes, they are the conversations |
+| Encrypted | yes | yes | yes, unless `persistence.encrypt_files` is off | yes, they are the conversations |
 | In `/v1/privacy/export` | yes | yes | yes | yes |
-| Deleted by | `DELETE /v1/threads/{id}`, `retention.conversation_days`, erase | `DELETE /v1/memories/{id}`, `retention.note_days`, erase | the agent, `retention.memory_file_days`, erase | as conversations |
-| Limit | `summarize_at_tokens` | `agents.max_memories` | none; ask for short files | `agents.recall_runs` |
+| Deleted by | `DELETE /v1/threads/{id}`, `retention.conversation_days`, erase | `DELETE /v1/memories/{id}`, `retention.note_days`, erase | `retention.memory_file_days`, erase; the agent can change files but not delete them | as conversations |
+| Limit | `summarize_at_tokens` | `agents.max_memories` | `agents.max_files`, `agents.max_file_kb` | `agents.recall_runs` |
 
 One-off conversations cannot be searched later.

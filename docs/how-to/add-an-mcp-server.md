@@ -59,7 +59,7 @@ Everything besides tools is off until you name it.
 | Tools | `tools: [create_issue]` | Exactly these names |
 | Resources | `resources: ["docs://handbook/*"]` | The agent gets the tools `<server>_list_resources` and `<server>_read_resource`, which see only addresses that fit |
 | Prompts | `prompts: ["review_*"]` | Users find them under `GET /v1/mcp/servers/<server>/prompts`, with suggestions for the arguments. The text goes into the message box; it never becomes a system prompt |
-| Elicitation | `elicitation: true` | The server may ask the user during a call, with a form or a page to open |
+| Elicitation | `elicitation: true` | The server may ask the user during a call, with a form or a page to open, up to `max_questions` times (10) |
 | Progress | always | Steps of a long call appear as `tool.progress` in the events of the run |
 | Sign-in | `auth` | See [below](#who-the-server-sees) |
 

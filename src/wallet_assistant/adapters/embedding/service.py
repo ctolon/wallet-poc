@@ -13,7 +13,6 @@ from wallet_assistant.adapters.embedding.texts import outgoing, sized
 from wallet_assistant.adapters.extras import needs
 from wallet_assistant.config.settings import EmbeddingSettings
 
-BATCH = 64
 EXTRAS = {"google_genai": "google", "bedrock": "bedrock", "cohere": "cohere"}
 
 
@@ -34,8 +33,8 @@ class ServiceEmbedder:
             outgoing(self._s, texts, query),
             self._client.embed_query if query else self._client.embed_documents,
         )
-        for i in range(0, len(given), BATCH):  # services limit how many texts one request may have
-            result = await ask(given[i : i + BATCH])
+        for i in range(0, len(given), self._s.batch):  # services limit how many texts one request may have
+            result = await ask(given[i : i + self._s.batch])
             out += [list(e) for e in result.embeddings]
         return out
 
@@ -88,9 +87,9 @@ class VoyageEmbedder:
 
     async def embed(self, texts: list[str], query: bool = False) -> list[list[float]]:
         out, given = list[list[float]](), outgoing(self._s, texts, query)
-        for i in range(0, len(given), BATCH):
+        for i in range(0, len(given), self._s.batch):
             body = {
-                "input": given[i : i + BATCH],
+                "input": given[i : i + self._s.batch],
                 "model": self._s.model,
                 "input_type": "query" if query else "document",
             }

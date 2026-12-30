@@ -1,6 +1,6 @@
 # Temporal
 
-With `queue.backend: temporal` every job is a workflow. Temporal shows it in its web page, starts it again when a worker dies, and keeps what happened. `queue.temporal_mode` decides how much of a run it sees.
+With `queue.backend: temporal` every job is a workflow. Temporal shows it in its web page, hands it to a worker, and keeps what happened. When a worker dies, the scheduler of the application starts the run again, [see below](#when-something-fails). `queue.temporal_mode` decides how much of a run it sees.
 
 | | `job` (default) | `steps` |
 |---|---|---|
@@ -63,7 +63,7 @@ After an answer of the model that calls tools, and after those tools. All tools 
 |---|---|---|
 | A model or tool fails | The application | It repeats the call as with every queue, see `retries`. Temporal does not see it |
 | A worker dies | The scheduler, when the lease ends (`runs.lease_seconds`) | It starts the run again as another workflow, which goes on after the last saved step. The first one ends by itself |
-| The same after `runs.max_attempts` processes died in one piece | The scheduler | The run fails with `worker_lost` |
+| The same after `runs.max_attempts` processes died in the same piece: the run, or with `steps` the step | The scheduler | The run fails with `worker_lost` |
 | The database is away while a job is claimed | Temporal | It repeats the activity, up to `queue.max_deliveries` times |
 | Temporal is away | The outbox | Jobs wait in the database and are handed over later |
 

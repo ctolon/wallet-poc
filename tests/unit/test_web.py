@@ -64,8 +64,8 @@ async def test_search(provider: str) -> None:
         url,
         seen,
     ):
-        hits = await web(provider=provider, url=url, api_key="secret").search(
-            "weather for ada@example.com", 3
+        hits = await web(provider=provider, url=url, api_key="secret", results=3).search(
+            "weather for ada@example.com"
         )
     assert hits == [{"title": "T", "url": "https://example.com", "text": "about it"}] * 3
     target, headers, body = seen[0]
@@ -81,9 +81,9 @@ async def test_a_failed_search_is_not_an_empty_one() -> None:
         async with server({"/search": ("200 OK", "Content-Type: application/json", body)}) as (url, _):
             if failed:
                 with pytest.raises(AgentburstError, match="no answer from bing"):
-                    await web(provider="searxng", url=url).search("x", 3)
+                    await web(provider="searxng", url=url).search("x")
             else:
-                assert await web(provider="searxng", url=url).search("x", 3) == []
+                assert await web(provider="searxng", url=url).search("x") == []
 
 
 async def test_pages() -> None:

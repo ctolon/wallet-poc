@@ -166,7 +166,7 @@ ABOUT: dict[str, dict[str, tuple[str, dict[str, str]]]] = {
     },
     "State of agents": {
         "checkpoints": (
-            "The conversation after every step of the agent, to go on after a crash or an approval. When a run has ended, only its last step is kept. Can be moved out with `persistence.checkpoints`.",
+            "The conversation after every step of the agent, to go on after a crash or an approval. The newest run keeps all its steps until the next one ends; of older runs only the last step is kept. Can be moved out with `persistence.checkpoints`.",
             {
                 "seq": "Order of the steps, given by the database",
                 "thread_id": "The conversation, a row of `threads`. No foreign key, because this table can be in another place",
@@ -251,7 +251,7 @@ ABOUT: dict[str, dict[str, tuple[str, dict[str, str]]]] = {
                 "knowledge_base_id": "The knowledge base, a row of `knowledge_bases`",
                 "document_id": "The document",
                 "position": "Place in the document",
-                "source": "Heading or page, for people",
+                "source": "File name, page and headings, for people",
                 "text": "The passage",
                 "words": "Its words, prepared for the search in the language of `knowledge.language`",
             },

@@ -84,6 +84,15 @@ def to_json(value: Any) -> str:
 
 
 class Registry(dict[str, RegisteredTool]):
+    def __init__(self, given: dict[str, RegisteredTool] | None = None) -> None:
+        super().__init__(given or {})
+        self.instead: dict[str, list[str]] = {}
+        """Tools that an agent gets in place of the one it names."""
+
+    def named(self, names: list[str]) -> list[str]:
+        """The tools behind the names in an agent. One that is switched off since the agent was saved is left out."""
+        return list(dict.fromkeys(x for n in names for x in self.instead.get(n, [n]) if x in self))
+
     def add(self, *, writes: bool = False, source: str = "") -> Callable[[ToolLike], ToolLike]:
         """`writes` means the tool changes something: with features.hitl on, the user approves each call."""
 

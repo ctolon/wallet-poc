@@ -26,6 +26,8 @@ A run, a conversation or an approval of somebody else answers 404, not 403, so i
 - `audience` binds a token to this service. Without it, a token for another service of the same issuer is accepted; production requires it for `jwt` and `oidc`. `oauth2` starts without it, because not every provider names one; set `auth.oauth2.audience` if yours does.
 - A withdrawn token is refused when its cached answer is over: `cache_seconds`.
 
+**In the web application** a session ends after 30 minutes without a request and at the latest after 12 hours. `WEB_SESSION_IDLE_MINUTES` and `WEB_SESSION_MAX_HOURS` in `.env` change that; in Kubernetes they are `SESSION_IDLE_MINUTES` and `SESSION_MAX_HOURS` in `web.env`.
+
 **API keys** are created with `wallet-assistant-admin create-key NAME --scope …` or `POST /v1/admin/api-keys`, shown once, stored as a hash, and can expire, be withdrawn and be rotated.
 
 ### Scopes
@@ -64,6 +66,7 @@ flowchart LR
 - `admin` is in every group. Without any sign-in method everybody is.
 - Background runs and schedules keep the groups from when they were created. After somebody has left a group, delete their schedules.
 - A document can be closer than its knowledge base: `allowed_groups` on the document or on its source. The rights of files in S3 or Drive are not taken over. See [knowledge.md](knowledge.md#documents-for-some-people).
+
 How to set them up: [how-to/add-a-sign-in.md](how-to/add-a-sign-in.md#groups).
 
 ## The HTTP API
@@ -75,7 +78,7 @@ How to set them up: [how-to/add-a-sign-in.md](how-to/add-a-sign-in.md#groups).
 | Wrong `Host` header | Refused | `api.allowed_hosts` |
 | Large bodies | Counted while they arrive | `api.max_body_kb`, `storage.max_file_mb` |
 | Too many requests | Per user | `rate_limit`, `quota.tokens_per_day`, `quota.tokens_per_run` |
-| Guessed passwords | After 20 wrong ones for a name from one address: 429 for the rest of 15 minutes. Whoever is signed in goes on | `auth.basic.attempts` |
+| Guessed passwords | After 20 wrong ones for a name from one address: 429 until 15 minutes are over. Whoever is signed in goes on | `auth.basic.attempts`, `auth.basic.attempts_minutes` |
 | Framing, sniffing, downgrade | `X-Frame-Options`, `nosniff`, HSTS, `Content-Security-Policy`, `Referrer-Policy`, `no-store` | `api.security_headers` replaces or removes single ones |
 | Reading the API description | | `api.docs: false` |
 | A part of the API nobody needs | It is not served and answers 404 | `api.serve` |
@@ -151,7 +154,7 @@ sequenceDiagram
 
 The mark stays for the whole conversation, counts for subagents both ways, and travels with [messages to other conversations](sessions.md#let-conversations-write-to-each-other). It covers every tool that changes something, the shell with all its commands, and notes that later conversations read. No rule and no agent can turn it off. The list is empty by default, because with `policy: writes` those tools ask anyway; set it as soon as you let some of them pass.
 
-`ask_user` always waits: it is a question, not an approval, and has its own time limit.
+`ask_user` always waits: it is a question, not an approval, and has its own time limit. [Tools that the client runs](tools.md#tools-that-your-client-runs) wait in the same way; add `client/*` to `hitl.untrusted` when they can bring in text of strangers.
 
 A one-off conversation (`thread_id` cannot be continued, such as `/v1/chat/completions` without `X-Thread-Id`) cannot wait. Tools that may ask are left out there, so the model does not see them, and a file rule with the mode `interrupt` refuses.
 
@@ -204,12 +207,13 @@ The web application passes headers of the browser on when `WEB_FORWARD_HEADERS` 
 With `ENVIRONMENT=production` the application refuses to start, and names every reason, when:
 
 - nobody has to sign in, `basic` has no users, or the key pepper is missing; `jwt` or `oidc` lacks issuer or audience, or a `jwt.secret` is shorter than 32 characters; `jwt` has no key to check with; `oauth2` lacks `introspection_url` or `client_id`;
-- `security.encryption_key` is missing while the keys are in the settings or locked with it, or files of agents are not encrypted (`persistence.encrypt_files: false`);
+- `security.encryption_key` is missing while the keys are in the settings or locked with it, or files of agents lie in a folder without encryption (`persistence.agent_files: filesystem` with `encrypt_files: false`);
 - writing tools run without approval and `allow_unapproved_writes` is not set;
 - a model is `fake`, or an external model or guard works without `pii_masking`;
 - `database.url` is SQLite, or a queue, event bus, vector store or storage is in memory, or live configuration is;
-- the embedding is `hash`;
+- the embedding is `hash`, also when only `features.semantic_recall` uses it;
 - the certificate of the vector store is not checked (`vector.tls_verify: false`);
+- an MCP server may be signed in to without TLS (`mcp_servers.<name>.auth.allow_http`);
 - webhooks or the web tools may reach private networks.
 
 `wallet-assistant-admin dry-run` shows the same list without starting anything.

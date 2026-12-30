@@ -78,6 +78,7 @@ flowchart LR
 | [Decide where a rule belongs](how-to/place-a-rule.md) | Prompt, settings, tool or service, and how to ask Open Policy Agent |
 | [Add a way to sign in](how-to/add-a-sign-in.md) | API keys, identity provider, groups |
 | [Add an evaluation](how-to/add-an-evaluation.md) | Real questions, checked before a release |
+
 **Connect it**
 
 | | |
@@ -96,6 +97,7 @@ flowchart LR
 | [Keep keys in a KMS or a database](how-to/keep-keys-in-a-kms.md) | The application makes them, a KMS locks them |
 | [Mask names and addresses](how-to/mask-names.md) | With Presidio, before an external model sees them |
 | [Encrypt passages](how-to/encrypt-passages.md) | Text of documents in the vector store, and what that costs |
+
 **Extend the code**
 
 | | |

@@ -37,7 +37,7 @@ Database first, files second. A file that came in between is then in the backup 
 ```sh
 umask 077; B=backup/$(date +%F); mkdir -p $B
 docker compose exec -T postgres pg_dump -U wallet_assistant -Fc wallet_assistant > $B/database.dump
-docker compose cp api:/data/files $B/files        # with storage.backend: filesystem
+docker compose exec -T api tar -C /data/files -cf - . > $B/files.tar        # with storage.backend: filesystem
 cp deploy/config.yaml app.env $B/
 cp deploy/secrets/encryption_key deploy/secrets/api_key_pepper /somewhere/else/
 ```
@@ -75,7 +75,12 @@ flowchart LR
    docker compose run --rm api wallet-assistant-admin dry-run
    ```
 
-4. Put the files back: `docker compose cp $B/files/. api:/data/files`.
+4. Put the files back. `tar` runs as the user of the application here; files that `docker compose cp` brings belong to root, and the application could not change them.
+
+   ```sh
+   docker compose run --rm -T api tar -C /data/files -xf - < $B/files.tar
+   ```
+
 5. The vector store may be newer than the database and hold passages of documents the database does not know. Set another `vector.collection`, start, and index every knowledge base again with `POST /v1/knowledge-bases/{id}/reindex`. With a snapshot from the same time this step is not needed.
 
 ## What happened after the backup

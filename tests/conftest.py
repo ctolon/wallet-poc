@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import os
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import Any
 
@@ -32,7 +32,9 @@ def postgres_server() -> Any:
         return
     from testcontainers.postgres import PostgresContainer
 
-    with PostgresContainer("pgvector/pgvector:pg18", driver=None).with_command("-c max_connections=300") as c:
+    # Nothing here has to survive a crash, and waiting for a busy disk makes tests run out of time.
+    c = PostgresContainer("pgvector/pgvector:pg18", driver=None).with_env("POSTGRES_INITDB_ARGS", "--no-sync")
+    with c.with_command("-c max_connections=300 -c fsync=off"):
         yield c.get_connection_url()
 
 
@@ -194,14 +196,15 @@ async def running(settings: Settings, worker: bool = True) -> Any:
         if os.environ.get("TEST_STEPS"):  # the same tests with every run given back after each step
             c.runs.use(replace(c.runs._policy, step_by_step=True))
         root = Principal("test", "test", frozenset({"admin"}))
-        with suppress(Conflict):
-            await c.agents.create(
-                root,
-                "assistant",
-                "Assistant",
-                "",
-                available(SEED_AGENT, {t["name"] for t in c.runtime.tools()}),
-            )
+        seed = available(SEED_AGENT, {t["name"] for t in c.runtime.tools()})
+        try:
+            await c.agents.create(root, "assistant", "Assistant", "", seed)
+        except Conflict:  # an application with other features may have made it
+            _, stored = await c.agents.get("assistant")
+            if stored != c.runtime.validate(seed):
+                await c.agents.patch(
+                    root, "assistant", name=None, description=None, config=seed, expected_version=None
+                )
         _, admin = await c.api_keys.create("test", "admin", ["admin"])
         _, act = await c.api_keys.create("test", "channel", ["chat", "act_as"])
         stop = asyncio.Event()

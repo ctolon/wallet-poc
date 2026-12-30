@@ -165,7 +165,8 @@ How processes, threads and connections are used. The defaults suit one process p
 | `auth.basic.users.<name>.scopes` | list of text | `["chat"]` | What this user may do |
 | `auth.basic.users.<name>.groups` | list of text | empty | Decides which agents and knowledge bases this user may use |
 | `auth.basic.users.<name>.user_id` | text | empty | The login name when empty |
-| `auth.basic.attempts` | number, at least 0 | `20` | Wrong passwords for one name from one address in 15 minutes, before it has to wait. 0: no limit |
+| `auth.basic.attempts` | number, at least 0 | `20` | Wrong passwords for one name from one address in attempts_minutes, before it has to wait. 0: no limit |
+| `auth.basic.attempts_minutes` | number, at least 1 | `15` | How long a wrong password counts |
 
 ### security
 
@@ -180,6 +181,7 @@ How processes, threads and connections are used. The defaults suit one process p
 | `security.keys.url` | secret | empty | mongodb only |
 | `security.keys.collection` | text | `encryption_keys` | mongodb only |
 | `security.keys.refresh_seconds` | number, more than 0 | `60` | How often a process looks for new keys |
+| `security.keys.timeout` | number, more than 0 | `10` | Seconds for one request to a KMS |
 | `security.keys.activate_after_seconds` | number, at least 0 | `300` | How long a new key waits, so that every process has it before one uses it |
 
 ### tls
@@ -234,6 +236,8 @@ Prompts from the MLflow Prompt Registry, with `features.mlflow`. Credentials: th
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
 | `redis.url` | secret | `redis://localhost:6379/0` | rediss:// for TLS |
+| `redis.max_connections` | number, at least 10 | `1000` | Of one process, for the queue and the rate limit |
+| `redis.event_connections` | number, at least 10 | `10000` | Of one process, for the event bus: every open stream holds one |
 
 ### llm
 
@@ -267,6 +271,7 @@ Prompts from the MLflow Prompt Registry, with `features.mlflow`. Credentials: th
 | `embedding.region` | text | empty | bedrock only |
 | `embedding.dimensions` | number | `256` | Length of the vectors. A change needs a new `vector.collection` |
 | `embedding.send_dimensions` | true or false | empty | Ask the model for that length, for models that can shorten their vectors. Empty: only where it is known to work, see adapters.md |
+| `embedding.batch` | number, at least 1 | `64` | Texts in one request; some services accept fewer |
 | `embedding.query_prefix` | text | empty | Put before every question, for models that want it, such as `query: ` for E5 |
 | `embedding.document_prefix` | text | empty | Put before every passage, such as `passage: ` for E5. A change needs indexing again |
 | `embedding.external` | true or false | `true` | Text leaves the organisation, so personal data is masked |
@@ -376,6 +381,7 @@ Reorders search results with a cross-encoder behind a Cohere-style `/rerank` API
 | `knowledge.parser.use` | `when_needed` or `always` | `when_needed` | always: also for files that the application could read, for better tables and headings in PDFs |
 | `knowledge.parser.languages` | list of text | empty | For text recognition, such as `en` or `de`; the server's default when empty |
 | `knowledge.parser.timeout` | number, more than 0, at most 540 | `300` | Seconds for one file |
+| `knowledge.parser.max_unpacked_mb` | number, at least 1 | `100` | Size of an Office file once unpacked, which protects from files that grow while they are read |
 | `knowledge.sources` | map of DocumentSourceSettings | empty | By name |
 | `knowledge.sources.<name>.type` | text | required | filesystem, s3, github, gitlab, google_drive, web, or one of your own |
 | `knowledge.sources.<name>.knowledge_base` | text, at least 1 long | required | Name of the knowledge base; it is created if there is none |
@@ -449,10 +455,18 @@ What all agents share. Everything else belongs to the agent itself: agent_runtim
 | `agents.context.sources.<name>.order` | number | empty | Lower comes first |
 | `agents.context.sources.<name>.max_tokens` | number, at least 1 | empty |  |
 | `agents.summary_prompt` | text | empty | How to summarise a long conversation; must contain {messages}. The library's own when empty |
+| `agents.summarize_at_tokens` | number, at least 1000 | empty | Length at which a conversation is summarised, for agents that set none; 100000 when empty. Set it below the context of the model |
+| `agents.summary_model` | text | empty | Name from llm.models that writes the summaries, such as a cheaper one; the agent's own model when empty. An agent may name another |
 | `agents.keep_messages` | number, at least 1 | `10` | Newest messages that a summary leaves alone |
+| `agents.keep_tokens` | number, at least 100 | empty | Instead of keep_messages: the newest messages up to this many tokens |
+| `agents.keep_percent` | number, at least 1, at most 90 | empty | Instead of keep_messages: the newest messages up to this share of the length at which the summary is made |
 | `agents.keep_tool_results` | number, at least 0 | `3` | Newest tool results that clearing leaves alone |
 | `agents.max_parallel_delegations` | number, at least 0 | `0` | Subagents of one answer that work at the same time, for agents that set no number of their own; the others wait. 0: no limit |
 | `agents.code_seconds` | number, at least 1 | `5` | Time limit of the code interpreter |
+| `agents.code_memory_mb` | number, at least 8 | `64` | Memory of one interpreter, which this process gives |
+| `agents.code_output` | number, at least 1000 | `20000` | Characters that the code may return |
+| `agents.max_file_kb` | number, at least 1 | `1024` | Size of one file that an agent writes, outside of a sandbox |
+| `agents.max_files` | number, at least 1 | `1000` | Files of one conversation, and of one user in /memories/ |
 | `agents.forward_headers` | list of text | empty | Headers of the client that your own tools find in ctx.client_headers |
 | `agents.max_memories` | number, at least 1 | `100` | Notes that `save_memory` keeps for each user |
 | `agents.memory_kinds` | list of `episode` or `procedure` | empty | More kinds of notes: `episode` adds the tool save_episode, for what happened and how it ended. `procedure` adds save_procedure, for how this user wants a task done |
@@ -462,9 +476,16 @@ What all agents share. Everything else belongs to the agent itself: agent_runtim
 | `agents.refuse_in_notes` | list of `secrets` or `personal_data` or `amounts` | `["secrets", "personal_data"]` | What `save_memory` refuses, whatever the model decides: passwords and keys, numbers and addresses that name a person, amounts of money |
 | `agents.timezone` | text | `UTC` | Where the users are, such as Europe/Istanbul: decides what `date` in a prompt is, and which day an earlier conversation belongs to |
 | `agents.max_message_hops` | number, at least 1 | `4` | How many messages in a row conversations may cause among themselves, with features.conversation_messages |
-| `agents.recall_runs` | number, at least 0, at most 2000 | `300` | How many of the user's newest answers `search_conversations` looks through |
+| `agents.recall_this_conversation` | `after_summary` or `always` or `never` | `after_summary` | Whether agents also search and read the original messages of the conversation they are in: once a summary has replaced some of them, always, or never |
+| `agents.recall_tools` | `one` or `separate` | `one` | one: `read_conversation` reads everything. separate: agents that have it get get_first_message, get_recent_messages, get_message and get_conversation_history instead, which small models choose more easily |
+| `agents.recall_messages` | number, at least 1, at most 500 | `50` | How many exchanges are read at once from a conversation |
+| `agents.recall_characters` | number, at least 1000 | `12000` | How long what is read at once may be; a single message gets at most a third of it |
 | `agents.recall_results` | number, at least 1, at most 50 | `5` | How many earlier exchanges `search_conversations` returns at most |
+| `agents.recall_extract` | number, at least 100 | `400` | Characters of a question and of its answer that `search_conversations` shows |
 | `agents.recall_min_score` | number, at least -1, at most 1 | `0.3` | With features.semantic_recall: how alike (cosine) an earlier answer has to be. The right value depends on the embedding model |
+| `agents.recall_embedded` | number, at least 200 | `4000` | With features.semantic_recall: characters of a question and of its answer that the embedding service gets. Counts for new answers |
+| `agents.recall_seconds` | number, more than 0 | `5` | With features.semantic_recall: how long a search waits for the embedding service before it goes on with words alone |
+| `agents.recall_runs` | number, at least 0, at most 2000 | `300` | How many of the user's newest answers `search_conversations` looks through |
 | `agents.max_schedules` | number, at least 1 | `20` | Schedules of each user |
 | `agents.schedule_days` | number, at least 0 | `0` | A schedule stops after this many days until its user switches it on again, which also takes over their present groups; 0 never stops one |
 | `agents.seed` | map of any value | empty | Fields of the first agent that `wallet-assistant-admin seed` sets differently |
@@ -516,6 +537,7 @@ Skills besides the ones in src/wallet_assistant/skills. A name may exist only on
 | `skills.refresh_seconds` | number, at least 0 | `300` | How often to look for changes; 0 means only at the start |
 | `skills.timeout` | number | `30` | Seconds for one request |
 | `skills.max_mb` | number, at least 1 | `20` | All skills together |
+| `skills.folder` | text | empty | Where skills of `sources` are kept while the application runs, each process in a folder of its own; the temporary folder of the system when empty |
 
 ### images
 
@@ -615,6 +637,11 @@ Where agents with `sandbox: true` run commands. Conversations never share a sand
 |---|---|---|---|
 | `sandbox.provider` | `docker` or `pod` or `opensandbox` or `openshell` or `kubernetes` or `microvm` or `microsandbox` or `e2b` or `daytona` or `modal` | `docker` |  |
 | `sandbox.image` | text | empty | Container image or template; the provider's own when empty |
+| `sandbox.work_dir` | text | `_WORK` in the code | Where commands start and files are kept. docker, pod, opensandbox and microsandbox; the others have a folder of their own |
+| `sandbox.temp_dir` | text | `_TEMPORARY` in the code | Temporary files, TMPDIR of the commands. For the same providers. Programs that write to /tmp by name fail when it is elsewhere and policy.read_only is on |
+| `sandbox.skills_dir` | text | empty | Where the files of an agent's skills are put; `skills` in temp_dir when empty |
+| `sandbox.max_output` | number, at least 100000 | `200000` | Characters of an output that a command returns; the rest is cut. Files are read in pieces through it, so it cannot be smaller |
+| `sandbox.max_transfer_mb` | number, at least 1 | `64` | What one command may send back, also as the content of a file. This process holds it in memory. e2b, kubernetes and microvm have a fixed limit of 10 MB |
 | `sandbox.api_key` | secret | empty | For opensandbox, openshell and the providers with a server or cloud |
 | `sandbox.url` | text | empty | Address of the server: opensandbox, openshell, and e2b or daytona that you run yourself |
 | `sandbox.keep` | `run` or `conversation` or `persistent` | `conversation` | run: a new machine for every answer. conversation: one machine until lifetime_seconds are over. persistent: the work folder also outlives the machine, until the conversation is deleted (docker and pod) |
@@ -627,12 +654,12 @@ Where agents with `sandbox: true` run commands. Conversations never share a sand
 | `sandbox.network` | true or false | `false` | Let commands reach the network |
 | `sandbox.allowed_hosts` | list of text | empty | With network: only these hosts. opensandbox, openshell, microvm and microsandbox |
 | `sandbox.runtime` | text | empty | docker: runsc (gVisor) or kata-runtime; pod: name of a RuntimeClass |
-| `sandbox.policy.user` | text | `10001:10001` | Numbers of the user and the group; 0 is root |
-| `sandbox.policy.read_only` | true or false | `true` | Only the work folder and /tmp can be written. Off lets commands install packages as root |
+| `sandbox.policy.user` | text | `10001:10001` | Numbers of the user and the group; 0 is root. Also for opensandbox |
+| `sandbox.policy.read_only` | true or false | `true` | Only the work folder and the temporary one can be written. Off lets commands install packages as root |
 | `sandbox.policy.privilege_escalation` | true or false | `false` | Allows sudo and the like |
 | `sandbox.policy.capabilities` | list of text | empty | Linux capabilities to keep, such as NET_RAW |
 | `sandbox.policy.workspace_mb` | number, at least 1 | `256` | Size of the work folder |
-| `sandbox.policy.tmp_mb` | number, at least 1 | `64` | Size of /tmp |
+| `sandbox.policy.tmp_mb` | number, at least 1 | `64` | Size of the temporary folder |
 | `sandbox.policy.pids` | number, at least 16 | `256` | docker only; in Kubernetes the node sets it |
 | `sandbox.policy.mounts` | list of text | empty | docker only: folders of the host as /host/path:/inside or /host/path:/inside:ro |
 | `sandbox.policy.environment` | map of text | empty | Agents can read these: no secrets |
@@ -677,6 +704,7 @@ The tools `web_search` and `fetch_page`.
 | `web_search.allowed_hosts` | list of text | empty | Pages the agent may open, with subdomains; all public ones when empty |
 | `web_search.max_page_kb` | number | `2048` | The rest of a longer page is left out |
 | `web_search.max_page_chars` | number | `20000` | Text of a page that the model gets |
+| `web_search.results` | number, at least 1, at most 50 | `8` | How many pages `web_search` returns |
 | `web_search.allow_private_networks` | true or false | `false` | For development: lets the agent open internal addresses |
 
 ### mcp_servers
@@ -691,6 +719,7 @@ Extra tools offered to agents. They know the user only through forward_headers: 
 | `mcp_servers.<name>.resources` | list of text | empty | Addresses agents may read, with patterns such as docs://*. Adds the tools &lt;server>_list_resources and &lt;server>_read_resource |
 | `mcp_servers.<name>.prompts` | list of text | empty | Prompts offered to users through /v1/mcp, with patterns |
 | `mcp_servers.<name>.elicitation` | true or false | `false` | The server may ask the user something during a call. The run waits for the answer |
+| `mcp_servers.<name>.max_questions` | number, at least 1 | `10` | With elicitation: how often it may ask within one call |
 | `mcp_servers.<name>.auth` | McpAuth | empty | How users or the application sign in there |
 | `mcp_servers.<name>.definitions` | text | empty | JSON file with the tools, written by `wallet-assistant-admin mcp-tools`. Pins them, and is needed when the list cannot be read without a user |
 | `mcp_servers.<name>.timeout` | number | `300` | For one call |
@@ -850,7 +879,8 @@ This is the body of `POST /v1/agents` under `config`. [agents.md](agents.md) exp
 | `rubric` | text, at most 5000 long | empty | A second model call checks the answer against this and asks for a revision |
 | `max_revisions` | number, at least 1, at most 10 | `2` | With `rubric` |
 | `context` | list of text | empty | Sources in agent_runtime/context/own/ that the model is told about |
-| `summarize_at_tokens` | number, at least 1000 | empty | Summarise the conversation at this length; 100000 when empty |
+| `summarize_at_tokens` | number, at least 1000 | empty | Summarise the conversation at this length; `agents.summarize_at_tokens` when empty |
+| `summary_model` | text | empty | Name from llm.models that writes the summaries; `agents.summary_model` when empty |
 | `compact_tool` | true or false | `false` | Lets the agent summarise the conversation when it sees fit |
 | `clear_tool_results_at_tokens` | number, at least 1000 | empty | Drop old tool results from the context at this length, before summarising |
 | `tool_search` | true or false | `false` | For many tools: the agent looks up the ones it needs |

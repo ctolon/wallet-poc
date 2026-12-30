@@ -57,7 +57,7 @@ x-app-needs: &app-needs
 services:
   api:
     <<: *app
-    build: { context: ., args: { EXTRAS: "${EXTRAS:---all-extras}" } }
+    build: { context: ., args: { EXTRAS: "${EXTRAS:---all-extras}", APP_UID: "${APP_UID:-10001}" } }
     depends_on: *app-needs
     ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
     healthcheck:
@@ -146,6 +146,8 @@ services:
       API_KEY_FILE: /run/secrets/web_api_key
       SESSION_SECRET_FILE: /run/secrets/web_session_secret
       SITE_URL: ${WEB_SITE_URL:-}
+      SESSION_IDLE_MINUTES: "${WEB_SESSION_IDLE_MINUTES:-30}"
+      SESSION_MAX_HOURS: "${WEB_SESSION_MAX_HOURS:-12}"
       FORWARD_HEADERS: ${WEB_FORWARD_HEADERS:-}
       AUTH_MODE: ${WEB_AUTH_MODE:-demo}
       OIDC_ISSUER: ${OIDC_ISSUER:-}

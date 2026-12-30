@@ -22,10 +22,12 @@ An evaluation asks an agent real questions and checks what it does. Tests with t
 | `contains`, `not_contains` | The answer has all of these texts, or none of them. Case does not matter |
 | `approval` | This tool is proposed, with at least these arguments. It is not carried out |
 | `no_approval` | Nothing is proposed |
-| `judge` | A model answers the question about the reply with yes |
+| `judge` | The model of `llm.default` answers the question about the reply with yes. Not checked when that is the scripted model |
 | `saved`, `saves_nothing` | These texts are among the notes about the user afterwards, or there are no notes |
 
 `before` lists what the same user said earlier, each in a conversation of its own, for questions about memory. `headers` are sent like those of a client, for tools that need them.
+
+Nobody is there to approve or to sign in, so only MCP servers with `read_only: true` and without an account of the user take part.
 
 ```sh
 wallet-assistant-admin eval billing.yaml --agent billing --report result.json

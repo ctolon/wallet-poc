@@ -42,7 +42,7 @@ A group decides which [agents](add-an-agent.md) and [knowledge bases](add-a-know
 | `jwt`, `oidc`, `oauth2` | `groups_claim`, a list or words separated by spaces; `a.b` for a claim inside another |
 | `basic` | `auth.basic.users.<name>.groups` |
 | API key | `--group`; `*` means every group |
-| API key with `act_as` | `X-User-Groups: finance, sales`. Only groups that the key has itself count, so a gateway for everybody needs `--group '*'` |
+| API key with `act_as` | `X-User-Groups: finance, sales`. The key must have every group it names, otherwise the answer is 403. So a gateway for everybody needs `--group '*'` |
 
 The web application is such a gateway. It reads the groups from the token of the user and sends them:
 
@@ -60,7 +60,7 @@ A schedule and a run in the background keep the groups its user had when it was 
 
 ## Passwords
 
-For a test or a handful of people. `wallet-assistant-admin hash-password` prints the hash for `auth.basic.users`. After `auth.basic.attempts` wrong passwords in 15 minutes, that name has to wait at that address.
+For a test or a handful of people. `wallet-assistant-admin hash-password` prints the hash for `auth.basic.users`. After `auth.basic.attempts` wrong passwords in `auth.basic.attempts_minutes`, that name has to wait at that address.
 
 ## A method that does not exist yet
 

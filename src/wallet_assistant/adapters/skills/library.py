@@ -65,8 +65,19 @@ def valid(files: Mapping[str, bytes], source: str) -> dict[str, bytes]:
 class SkillLibrary:
     """Every state of the skills is a folder of its own, so a run never sees a skill change while it reads it."""
 
-    def __init__(self, sources: Sequence[SkillSource], refresh_seconds: float, max_bytes: int) -> None:
-        self._sources, self._refresh_seconds, self._max = sources, refresh_seconds, max_bytes
+    def __init__(
+        self,
+        sources: Sequence[SkillSource],
+        refresh_seconds: float,
+        max_bytes: int,
+        kept_in: str | None = None,
+    ) -> None:
+        self._sources, self._refresh_seconds, self._max, self._kept_in = (
+            sources,
+            refresh_seconds,
+            max_bytes,
+            kept_in,
+        )
         self.folder = OWN
         self._versions: list[str] = []
         self._old: list[Path] = []
@@ -88,10 +99,15 @@ class SkillLibrary:
     async def start(self) -> None:
         """Without its sources the application does not start: an agent without its skills would answer wrongly."""
         if self._sources:
-            self._temporary = Path(tempfile.mkdtemp(prefix="skills-"))
+            self._temporary = await asyncio.to_thread(self._own_folder)
             await self.refresh()
             if self._refresh_seconds:
                 self._task = asyncio.create_task(self._keep_fresh())
+
+    def _own_folder(self) -> Path:
+        if self._kept_in:
+            Path(self._kept_in).mkdir(parents=True, exist_ok=True)
+        return Path(tempfile.mkdtemp(prefix="skills-", dir=self._kept_in)).resolve()
 
     async def refresh(self) -> bool:
         async with self._lock:

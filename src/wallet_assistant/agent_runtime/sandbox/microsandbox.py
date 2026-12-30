@@ -17,7 +17,7 @@ from microsandbox import (
     SecurityProfile,
 )
 
-from wallet_assistant.agent_runtime.sandbox.shell import IMAGE, WORKDIR, ShellMachine, capped, limited
+from wallet_assistant.agent_runtime.sandbox.shell import IMAGE, ShellMachine, capped, limited
 from wallet_assistant.config.settings import SandboxSettings
 
 
@@ -60,7 +60,7 @@ class MicrosandboxSandboxes:
                 )  # fmt: skip
             except SandboxAlreadyExistsError:  # another process has just started it
                 continue
-            await machine.exec("mkdir", ["-p", WORKDIR], cwd="/")
+            await machine.exec("mkdir", ["-p", s.work_dir, s.temp_dir], cwd="/")
             return machine
         raise RuntimeError(f"the sandbox {full} is in an unknown state; remove it with: msb rm -f {full}")
 
@@ -70,17 +70,21 @@ class MicrosandboxSandboxes:
 
 class Microsandbox(ShellMachine):
     def __init__(self, machine: Any, name: str, settings: SandboxSettings) -> None:
-        super().__init__("microsandbox", name, settings.command_seconds)
+        super().__init__("microsandbox", name, settings)
         self.machine = machine
 
     def _run(self, script: str, env: dict[str, str], seconds: int) -> tuple[int, bytes, bytes]:
         raise NotImplementedError  # `_run_async` does it: the library is asynchronous
 
     async def _run_async(self, script: str, env: dict[str, str], seconds: int) -> tuple[int, bytes, bytes]:
-        program, *arguments = limited(capped(script), seconds)
+        program, *arguments = limited(capped(script, self._most), seconds)
         try:
             done = await self.machine.exec(
-                program, arguments, env={"HOME": WORKDIR, **env}, cwd=WORKDIR, timeout=seconds + 10
+                program,
+                arguments,
+                env={**self._s.variables, **env},
+                cwd=self._s.work_dir,
+                timeout=seconds + 10,
             )
         except ExecTimeoutError:
             return 137, b"", b""

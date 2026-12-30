@@ -30,7 +30,8 @@ flowchart LR
 |---|---|---|
 | `ask_user` | | Asks the user a question, with suggestions if the model likes. The run waits for the answer, up to `hitl.question_expires_in_seconds`. Not in one-off conversations |
 | `save_memory`, `forget_memory` | `features.memory` | Remember a preference of the user in every later conversation, and forget it again |
-| `search_conversations`, `read_conversation` | `features.memory` | Find earlier conversations of the user by words, by date or the newest, and read one, see [memory.md](memory.md#earlier-conversations) |
+| `save_episode`, `save_procedure` | `features.memory`, `agents.memory_kinds` | Remember how a piece of work ended, or how the user wants a task done, see [memory.md](memory.md#episodes-and-procedures) |
+| `search_conversations`, `read_conversation` | `features.memory` | Find what was said before by words, by date or the newest, and read it from any place, see [memory.md](memory.md#earlier-conversations). With `agents.recall_tools: separate`, four tools with clearer names take the place of `read_conversation` |
 | `list_conversations`, `send_to_conversation` | `features.conversation_messages` | See the user's other conversations and write to one, see [sessions.md](sessions.md#let-conversations-write-to-each-other) |
 | `search_knowledge` | `features.rag` | Searches the `knowledge_base_ids` of the agent. The passages become the `sources` of the answer |
 | `web_search`, `fetch_page` | `features.web_search` | Search the web and read a public page. Internal addresses are refused, and personal data is removed from the query. A page can still talk the model into opening an address that carries what it knows: for agents with confidential data set `web_search.allowed_hosts` |

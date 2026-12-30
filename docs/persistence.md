@@ -73,7 +73,7 @@ The files must be on a local disk that all processes of the machine see, such as
 | `conversation_messages` | What conversations [wrote to each other](sessions.md#let-conversations-write-to-each-other) | `text` |
 | `images` | Pictures in messages, see [images-and-speech.md](images-and-speech.md) | `data` |
 | `threads` | Conversations | `title` |
-| `runs` | One row per answer, with status, lease and usage | `input`, `output`, `client_headers` |
+| `runs` | One row per answer, with status, lease and usage | `input`, `output`, `system_prompt`, `client_headers`; `sources` with `knowledge.encrypt_passages` |
 | `approvals` | Calls that waited or wait for the user | `args`, `summary`, `message` |
 | `tool_executions` | The action ledger. Has no foreign key, so it outlives the conversation | `result` |
 | `outbox`, `queue_jobs` | Jobs on their way; the second one is the queue `postgres` | |
@@ -84,6 +84,7 @@ The files must be on a local disk that all processes of the machine see, such as
 | `schedules` | Runs by cron expression | `input` |
 | `feedback` | Scores and comments | `comment` |
 | `api_keys` | Hashes with a pepper, never the keys | |
+| `credentials` | What users connected to MCP servers: tokens, keys and sign-ins under way | `value` |
 | `audit_logs` | Who did what; each row holds the hash of the one before, and the database refuses changes | |
 | `spent_tokens` | What deleted conversations used, so that `quota.tokens_per_day` still counts it; for 24 hours | |
 | `idempotency_keys` | Answers to requests with `Idempotency-Key`, for 24 hours | `body` |
@@ -97,7 +98,7 @@ The files must be on a local disk that all processes of the machine see, such as
 | `subagent_states` | Subagents that wait for an approval | `content` |
 | `agent_files` | Files of the agent, and its plan | `content` |
 
-Encryption is AES-256-GCM with `security.encryption_key`, or with keys that the application makes and a KMS locks: [how-to/keep-keys-in-a-kms.md](how-to/keep-keys-in-a-kms.md). Without a key the columns are stored as they are, which production refuses. Every value names its key, so it can be changed while the application runs: [how-to/change-the-encryption-key.md](how-to/change-the-encryption-key.md). Without the key nothing can be read, so back it up apart from the database. Not encrypted are the passages of documents, also where a run keeps them as the `sources` of its answer.
+Encryption is AES-256-GCM with `security.encryption_key`, or with keys that the application makes and a KMS locks: [how-to/keep-keys-in-a-kms.md](how-to/keep-keys-in-a-kms.md). Without a key the columns are stored as they are, which production refuses. Every value names its key, so it can be changed while the application runs: [how-to/change-the-encryption-key.md](how-to/change-the-encryption-key.md). Without the key nothing can be read, so back it up apart from the database. Not encrypted are the passages of documents, also where a run keeps them as the `sources` of its answer, unless [`knowledge.encrypt_passages`](how-to/encrypt-passages.md) is on.
 
 ## Checkpoints
 

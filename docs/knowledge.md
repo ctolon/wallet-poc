@@ -35,6 +35,7 @@ stateDiagram-v2
   running --> queued: worker died, or a service did not answer
   running --> failed: nothing to read, or runs.max_attempts reached
   ready --> queued: index again
+  failed --> queued: index again
   ready --> [*]: deleted, with its passages
 ```
 
@@ -124,14 +125,14 @@ Typing errors are not corrected: the model writes the query, and the search by m
 
 | `knowledge` | |
 |---|---|
-| `search` | `hybrid`, `vector` (only by meaning) or `words` (only by words: no embedding model is asked) |
+| `search` | `hybrid`, `vector` (only by meaning) or `words` (only by words: no embedding model is asked). With [`encrypt_passages`](how-to/encrypt-passages.md) only `vector` works |
 | `words_weight` | `hybrid`: 0.5 treats both alike, 0.8 trusts the words more. For part numbers, codes and laws go up, for everyday questions down |
 | `fusion: rank` | Adds up places. A passage that is good in both lists wins, and scores of different scales do not matter |
 | `fusion: score` | Adds up scores, each list brought to 0 to 1. A clear winner of one search stays ahead, but one odd score moves everything |
 | `rank_constant` | `fusion: rank`: 60 is the usual value; 10 makes the first places count much more |
 | `passages` | How many the model gets. More cost tokens in every following step |
 | `per_document` | Most passages from one document, so that a long manual does not push out everything else |
-| `neighbours` | 1 to 3 passages before and after a hit come along. Search with small passages, answer with large ones |
+| `neighbours` | 1 to 3 passages before and after a hit come along. Search with small passages, answer with large ones. Does nothing with `search: vector`, because the neighbours come from the words in the database |
 | `min_score` | Leaves out weak results of the search by meaning. Find the value with the search call; it depends on the model |
 | `language: german` | PostgreSQL also finds other forms of a word. `simple`, the default, takes words as they are and fits mixed languages |
 

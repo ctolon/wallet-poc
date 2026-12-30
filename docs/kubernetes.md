@@ -67,6 +67,7 @@ flowchart TB
 
 ## Good to know
 
+- The containers run as user 10001. Some clusters and network file systems want another number: build the image with `--build-arg APP_UID=…` and write the same number in `runAsUser`, `runAsGroup` and `fsGroup` of `base/api.yaml`, `base/migrate.yaml` and `base/worker/worker.yaml`. The template option `app_uid` does both.
 - Policies need a network plugin that enforces them (Calico, Cilium, k3s). Going out is not limited, because models and tools are out there.
 - Only the web application has an ingress. For other callers of the API add an ingress and a rule in `base/network-policy.yaml`. Limit `/admin` and `/api/staff*` to your internal network.
 - The API scales by CPU. The worker has a fixed number of pods; to scale it by the length of the queue use KEDA. With the component `../workers`, first in the list, each role has its own Deployment, and `replicas` names `worker-runs`.

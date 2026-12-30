@@ -20,7 +20,8 @@ from wallet_assistant.domain.models import new_id
 
 GIVEN = json.loads(os.environ.get("SANDBOX_TEST") or '{"provider": "docker"}')
 KIND = GIVEN["provider"]
-HOME = "/sandbox" if KIND == "openshell" else "/workspace"
+HOME = "/sandbox" if KIND == "openshell" else GIVEN.get("work_dir", "/workspace")
+SKILLS_AT = SandboxSettings.model_validate(GIVEN).skills_at
 USER = {"openshell": "1000", "microvm": "0", "microsandbox": "0"}.get(KIND, "10001")
 
 pytestmark = [
@@ -96,11 +97,11 @@ async def test_conversations_are_separate_and_survive_another_process(sandbox: A
 
 async def test_scripts_of_skills_run(sandbox: Any) -> None:
     machine = await sandbox.open(new_id(), [SKILLS / "example-report"])
-    script = "python3 /tmp/skills/example-report/scripts/check_report.py"
+    script = f"python3 {SKILLS_AT}/example-report/scripts/check_report.py"
     done = await machine.run(f"printf '# Done\\n- a\\n' > r.md && {script} r.md", shell=True)
     assert (done.exit_code, done.stdout.strip()) == (0, "ok"), done.stderr
     other = await sandbox.open(new_id())
-    assert (await other.run("ls /tmp/skills", shell=True)).exit_code != 0  # an agent without the skill
+    assert (await other.run(f"ls {SKILLS_AT}", shell=True)).exit_code != 0  # an agent without the skill
 
 
 @pytest.mark.skipif(KIND not in base.KEEPING, reason="this provider keeps nothing")

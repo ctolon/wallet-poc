@@ -22,7 +22,7 @@ flowchart LR
 ```
 
 - **Use it** where the parts are put together, in `src/wallet_assistant/bootstrap.py`, and pass the section on: `Reports(settings.reports)`. In a tool it is `box.settings.reports`. A class that reads the settings itself cannot be tested with other values.
-- **A secret** has the type `SecretStr`. Then `env:NAME` and `file:/path` work, and it is masked wherever the configuration is shown.
+- **A secret** has the type `SecretStr`. Then `env:NAME` and `file:/path` and the references to your [secret store](../configuration.md#references-to-secrets) work, and it is masked wherever the configuration is shown.
 - **A limit** belongs into the field: `gt=0`, `le=100`, a `Literal` for a choice. A wrong value then stops the start with the name of the field.
 - **What must not happen in production** goes into `check_production` in the same file.
 - **Something that is on or off** is a field of `Features`.

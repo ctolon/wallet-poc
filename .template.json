@@ -1,12 +1,13 @@
 {
   "template": "https://github.com/ctolon/cookiecutter-agentburst-pydantic-ai.git",
-  "commit": "9f84bb420b8b84f006234efaa4a355e2d64a2b76",
+  "commit": "d034ac1402f8829236c6f89f7c9f8ed069f390b4",
   "answers": {
     "a2a": true,
     "ag_ui": true,
     "agent_files": "persistent",
     "all_adapters": true,
     "all_llm_providers": true,
+    "app_uid": "10001",
     "aws_secrets": true,
     "azure_secrets": true,
     "code_interpreter": "both",

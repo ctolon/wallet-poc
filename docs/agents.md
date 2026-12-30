@@ -58,7 +58,7 @@ The settings are the frame: an agent can only name what exists there, and only m
 | `planning` | A to-do list for tasks with several steps |
 | `files` | `none`, `scratch` (lives with the conversation) or `persistent` (also `/memories/`, kept for each user) |
 | `long_term_memory` | Loads `/memories/AGENTS.md` into every conversation; the agent keeps it up to date. Needs `persistent` |
-| `skills` | Instructions for certain tasks, see [how-to/add-a-skill.md](how-to/add-a-skill.md). With `sandbox`, the files are also in `/tmp/skills/<name>/` there, so scripts can run |
+| `skills` | Instructions for certain tasks, see [how-to/add-a-skill.md](how-to/add-a-skill.md). With `sandbox`, the files are also in `/tmp/skills/<name>/` there, or where `sandbox.skills_dir` says, so scripts can run |
 | `code_interpreter` | Languages the agent may calculate in: `python` and `javascript`. The code has no network and no files |
 | `code_tools` | Tools the agent calls from Python code instead of directly, many in one step. Only tools that do not write |
 | `sandbox` | Shell commands in an isolated machine, see [sandbox.md](sandbox.md) |
@@ -87,6 +87,7 @@ The settings are the frame: an agent can only name what exists there, and only m
 |---|---|
 | `context` | Sources of `agent_runtime/context/own/` that the model is told about, see [how-to/add-a-context-source.md](how-to/add-a-context-source.md) |
 | `clear_tool_results_at_tokens`, `summarize_at_tokens` | Keep a long conversation inside the model's context |
+| `summary_model` | A cheaper model for the summaries; `agents.summary_model` when empty |
 | `compact_tool` | Lets the agent ask for a summary when a topic is finished |
 | `tool_search` | For many tools: the agent looks up the ones it needs |
 | `plugins` | Your own capabilities, or ready-made ones, from `agent_runtime/plugins.py` |

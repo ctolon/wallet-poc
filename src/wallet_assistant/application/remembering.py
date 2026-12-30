@@ -5,13 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 TOOLS = {
-    "save_memory",
-    "forget_memory",
-    "save_episode",
-    "save_procedure",
-    "search_conversations",
-    "read_conversation",
-}
+    "save_memory", "forget_memory", "save_episode", "save_procedure", "search_conversations", "read_conversation",
+    "get_first_message", "get_recent_messages", "get_message", "get_conversation_history",
+}  # fmt: skip
 
 
 def without_memory(config: dict[str, Any]) -> dict[str, Any]:

@@ -29,7 +29,7 @@ flowchart LR
   worker --> vectors & files
 ```
 
-The API answers `invoke` and `stream` requests by running the agent itself. Background runs, documents and webhooks go to the worker. Both processes are built from the same code by `bootstrap.py`, and either can take over a run from the other: the database, not the process, knows how far a run is.
+The API answers `invoke` and `stream` requests by running the agent itself, except with [Temporal in `steps`](temporal.md). Background runs, documents and webhooks go to the worker. Both processes are built from the same code by `bootstrap.py`, and either can take over a run from the other: the database, not the process, knows how far a run is.
 
 ## Layers
 
@@ -55,14 +55,15 @@ The second rule is what makes the use cases testable without services, and the t
 | Package | Contents |
 |---|---|
 | `domain` | Entities as plain dataclasses, the states of a run, errors with their HTTP status, detection of personal data |
-| `application` | `runs.py` (life of a run), `actions.py` (ledger of changes), `threads.py`, `agents.py`, `knowledge.py`, `passages.py`, `sources.py`, `schedules.py`, `audit.py`, `admin.py`, and the interfaces in `ports` |
-| `adapters` | One folder per port. `registry.py` maps the name in the configuration to a class |
+| `application` | `runs.py` (life of a run), `actions.py` (ledger of changes), `threads.py`, `agents.py`, `knowledge.py`, `passages.py`, `sources.py`, `schedules.py`, `messages.py` (between conversations), `recall.py` (search in earlier ones), `audit.py`, `admin.py`, and the interfaces in `ports` |
+| `adapters` | One folder or module per port. `registry.py` maps the name in the configuration to a class |
 | `agent_runtime` | `runtime.py` (executes and resumes), `harness.py` (assembles an agent), `config.py` (what a definition may contain), `model.py` (masking and fallback), `approvals.py`, `commands.py`, `instructions.py`, `guards/`, `guardrails.py`, `context/`, `plugins.py`, `tools/`, `sandbox/` |
 | `api` | `main.py` builds the application, `deps.py` signs callers in, `protection.py` limits bodies and sets headers, one router per part of the API |
 | `worker` | `main.py` takes jobs, `periodic.py` holds what repeats |
-| `config` | `settings.py`: every setting with its default and the check before production |
+| `config` | `settings.py`: every setting with its default and the check before production. `profiles/`: ready sets of settings |
 | `bootstrap.py` | Reads the configuration, resolves secrets, opens connections, connects ports with adapters |
-| `cli.py` | `wallet-assistant-admin` |
+| `live.py` | [Settings that change](live-configuration.md) while the application runs |
+| `server.py`, `summary.py`, `cli.py`, `dev.py` | Starts the API; the report at the start and `dry-run`; `wallet-assistant-admin`; `make dev` |
 
 ### Ports
 
@@ -79,6 +80,12 @@ An interface is a `Protocol` in `src/wallet_assistant/application/ports/__init__
 | `RateLimiter` | `adapters/cache` |
 | `Authenticator` | `adapters/auth` |
 | `SecretProvider` | `adapters/secrets` |
+| `KeyStore`, `KeyWrapper` | `adapters/keys` |
+| `LiveStore` | `adapters/live_store.py` |
+| `PromptSource` | `adapters/mlflow_prompts.py` |
+| `AuditSink` | `adapters/audit` |
+| `Speech` | `adapters/speech.py` |
+| `Messenger` | `adapters/demo`: the system behind the example tool `send_message` |
 | `AgentRuntime` | `agent_runtime/runtime.py` |
 | `Telemetry`, `WebhookSender` | `adapters/telemetry`, `adapters/webhook_sender.py` |
 
@@ -93,12 +100,11 @@ stateDiagram-v2
   running --> interrupted: a call waits for the user
   interrupted --> queued: the user decided
   interrupted --> expired: nobody decided in time
-  running --> queued: the process died
+  running --> queued: the process died, or a step of Temporal ended
   running --> succeeded
   running --> failed: an error, or too many attempts
   running --> cancelled
   queued --> cancelled
-  queued --> failed: too many attempts
   interrupted --> cancelled
 ```
 
@@ -134,7 +140,7 @@ sequenceDiagram
 
 - The **outbox** closes the gap between database and queue: a run that was saved is published, even if the process dies right after the commit.
 - Only ids travel through the queue, never the text of a conversation.
-- `invoke` and `stream` skip outbox and queue. The API claims the run and executes it in its own process. If the client disconnects, the run goes on.
+- `invoke` and `stream` skip outbox and queue. The API claims the run and executes it in its own process. If the client disconnects, the run goes on. With `queue.temporal_mode: steps` they take the same way as a background run.
 
 ## When a process dies
 
@@ -201,11 +207,12 @@ This protects every tool that sends its call through `actions.run`, see [how-to/
 | `run.started` | |
 | `message.delta` | A piece of the answer |
 | `tool.started`, `tool.completed` | Tool, id of the call, `source`: main agent or subagent |
+| `tool.progress` | How far a call of an MCP server is: `progress`, `total`, `message` |
 | `plan` | The to-do list after a change |
 | `sources` | Passages the answer is based on |
-| `run.interrupted` | The approvals that wait for the user |
+| `run.interrupted` | What waits for the user: approvals, questions, and tools that the client runs |
 | `run.succeeded`, `run.failed`, `run.cancelled`, `run.expired` | Result or reason; the stream ends |
-| `trace.*` | Prompts, reasoning, arguments and results. Only for operators and only with `features.playground` |
+| `trace.*` | Prompts, reasoning, arguments and results. With `features.playground` for callers with the scope `agents:write`, with `features.debug` for everybody who may read the run |
 
 ## Knowledge
 
@@ -222,4 +229,4 @@ A document has a lease like a run, so an interrupted indexing starts again, and 
 
 ## What bootstrap.py does
 
-`build(settings)` is the only place that knows every class. In order: resolve secret references, check the settings against production, open the database, checkpoints, storage, vector store, queues and event bus, register the tools, load skills, prepare the sandbox, create the runtime and the use cases, and list the health checks. It returns a `Container` and closes everything in reverse order at the end. The API, the worker, `wallet-assistant-admin` and the tests all start here.
+`build(settings)` is the only place that knows every class. In order: resolve secret references, check the settings against production, open the encryption keys and the database, queue and event bus, storage and vector store, register tools, guards and context sources, load skills, prepare the sandbox, open the checkpoints, create the runtime and the use cases, list the health checks, and apply what live configuration has changed. It returns a `Container` and closes everything in reverse order at the end. The API, the worker, `wallet-assistant-admin` and the tests all start here.

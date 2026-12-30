@@ -45,11 +45,11 @@ curl -X POST localhost:8000/v1/document-sources/handbook/sync -H "X-API-Key: $AD
 curl localhost:8000/v1/document-sources -H "X-API-Key: $ADMIN_KEY"
 ```
 
-`counts` says how many files were added, updated, removed and skipped. `problems` names the first files that were left out and why, such as a format nobody can read or a file above `storage.max_file_mb`. One bad file does not stop the others. The admin console shows the same under Knowledge bases.
+`counts` says how many files were added, updated, removed, unchanged and skipped. Skipped ones could not be taken; `problems` names the first of them and why, such as a format nobody can read or a file above `storage.max_file_mb`. One bad file does not stop the others. The admin console shows the same under Knowledge bases.
 
 A worker with the role `scheduler` starts a sync, and one with the role `documents` does it.
 
-**An empty place deletes nothing.** When a source lists no file at all, the sync fails and the knowledge base stays: a wrong path or an unmounted drive looks the same as a folder somebody emptied. To really empty it, delete the knowledge base.
+**An empty place deletes nothing.** When a source that has documents here lists no file at all, the sync fails and the knowledge base stays: a wrong path or an unmounted drive looks the same as a folder somebody emptied. To really empty it, delete the knowledge base.
 
 ## Metadata and rights
 

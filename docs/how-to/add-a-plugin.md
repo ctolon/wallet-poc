@@ -15,6 +15,9 @@ flowchart LR
 A plugin is a Pydantic AI capability in `src/wallet_assistant/agent_runtime/plugins.py`, registered by name:
 
 ```python
+from datetime import UTC, datetime
+
+
 @plugin("office_hours_only")
 @dataclass
 class OfficeHoursOnly(AbstractCapability[Any]):
@@ -38,7 +41,7 @@ Ready-made capabilities of Pydantic AI and Pydantic AI Harness fit as well: retu
 Switch it on for an agent, and for its subagents: `"plugins": ["office_hours_only"]`. The order of the list counts; the first is the outermost.
 
 - The factory runs when an agent is built. One object then serves many runs at the same time, so keep nothing about a run in its attributes.
-- Use only the async methods.
+- The methods around calls are `async`, and many runs share one process: wait only with `await`, never with `time.sleep` or a client that blocks.
 - A plugin sits inside the approval: what it refuses may already have been approved by the user.
 - Never call a tool that writes yourself, and never call `handler` twice for one. The ledger catches the repetition, but the model gets a confusing answer.
 

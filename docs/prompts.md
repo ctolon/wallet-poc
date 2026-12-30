@@ -42,6 +42,7 @@ An unknown variable or snippet is refused when the agent is saved. To try a prom
 | Prompt of an agent | every `PATCH /v1/agents/{id}` | `POST /v1/agents/{id}/rollback` | this agent |
 | Snippets, variables, ground rules | `PATCH /v1/admin/config`, with [live configuration](live-configuration.md) | `POST /v1/admin/config/rollback` | all agents that use them |
 | Prompts in MLflow | `register_prompt` or the MLflow page | move the alias | all agents that use them |
+
 None of them needs a restart. Every run records the version of its agent, so you can see later which definition gave an answer.
 Before a new version goes to users, `wallet-assistant-admin eval` asks the questions of a case file and checks the answers.
 

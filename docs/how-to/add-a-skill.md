@@ -23,10 +23,10 @@ description: Use when the user asks for minutes of a meeting. Gives the structur
 3. At most one page. `examples/good.md` shows the tone.
 ```
 
-- `name` must be the name of the folder. A folder without a valid `SKILL.md` stops the start.
+- `name` must be the name of the folder. An agent that names a skill which does not exist is refused with 422.
 - `description` decides whether the skill is ever used. Say **when** to use it, not only what it is.
 - Write steps, not background. What the model does anyway needs no mention.
-- Scripts run when the agent has `sandbox: true`: the files are in `/tmp/skills/<name>/` there. Without a sandbox they can only be read.
+- Scripts run when the agent has `sandbox: true`: the files are in `/tmp/skills/<name>/` there, or where `sandbox.skills_dir` says. Without a sandbox they can only be read.
 
 Give it to an agent, or to one of its subagents: `"skills": ["meeting-minutes"]`.
 
@@ -59,6 +59,8 @@ wallet-assistant-admin skills                            # list them
 
 Relative paths start at the working folder of the process. The API and every worker need the same files: mount them read-only in Compose, or as a ConfigMap or volume in Kubernetes.
 
+Each process keeps a copy of all skills in the temporary folder of the system and removes it when it ends. `skills.folder` names another place for it, such as a disk with more room.
+
 ```mermaid
 flowchart LR
   code[In the code] --> library[Skill library]
@@ -66,10 +68,13 @@ flowchart LR
   git[GitHub, GitLab] -- every refresh_seconds --> library
   s3[S3] --> library
   pg[(Database)] --> library
-  library --> check{Name used twice,<br/>SKILL.md valid?}
-  check -- fine --> run[Next run uses it]
-  check -- not at the start --> stop[The process does not start]
+  library --> check{Name used twice,<br/>or a source away?}
+  check -- no --> run[Next run uses it]
+  check -- yes, at the start --> stop[The process does not start]
+  check -- yes, later --> old[The skills from before stay]
 ```
+
+A skill from a source whose `SKILL.md` is not valid is left out, and the log says why.
 
 With `features.live_config` administrators can also add one through the API: [live-configuration.md](../live-configuration.md#skills). A run that has begun keeps the version it began with. **Whoever can write to a source can instruct your agents**, so protect the branch or bucket like code.
 

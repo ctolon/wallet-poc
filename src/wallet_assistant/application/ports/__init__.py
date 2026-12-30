@@ -28,8 +28,10 @@ class Repository(Protocol[T]):
         after: tuple[datetime, str] | None = None,
         ascending: bool = False,
         order_by: str = "created_at",
+        offset: int = 0,
         **where: Any,
     ) -> list[T]: ...
+    async def count(self, **where: Any) -> int: ...
     async def cas(self, id: str, expect: dict[str, Any], **changes: Any) -> T | None:
         """Atomically apply `changes` if every `expect` filter still holds. Returns None otherwise."""
         ...

@@ -40,7 +40,8 @@ def register(tools: Registry, box: Toolbox) -> None:
 ```
 
 - The docstring and the names and types of the arguments are all the model knows. Write the docstring for somebody who has never seen your system.
-- Raise an error of `domain/errors.py` for what can be expected. The model reads it and can explain it or try something else. Any other exception ends the run.
+- Raise an error of `domain/errors.py` for what can be expected. The model reads it and can explain it or try something else.
+- When a service cannot be reached or takes too long, a tool that reads is tried again (`tool_retries`), and then the model is told. Any other exception ends the run, also the one of `raise_for_status()`: catch it when the model should go on without the answer.
 - Return text, best as JSON, and only what the model needs: every character counts as a token in each following step.
 
 ## A tool for the user's data
@@ -53,7 +54,7 @@ from wallet_assistant.agent_runtime.tools.base import Context
     @tools.add()
     async def my_orders(ctx: Context) -> str:
         """The orders of the user."""
-        run = ctx.deps.run  # user_id, run_id, thread_id, client_headers
+        run = ctx.deps.run  # user_id, groups, run_id, thread_id, client_headers
         return to_json(await orders.of(run.user_id))
 ```
 

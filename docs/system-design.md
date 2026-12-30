@@ -215,7 +215,7 @@ flowchart TB
   s7 --> a([Answer, with sources and token use])
 ```
 
-`invoke` and `stream` run the loop in the API; `runs` hands it to a worker. It is the same code and the same loop. States of a run and what happens when a process dies: [architecture.md](architecture.md#life-of-a-run).
+`invoke` and `stream` run the loop in the API; `runs` hands it to a worker, and with [Temporal in `steps`](temporal.md) all three do. It is the same code and the same loop. States of a run and what happens when a process dies: [architecture.md](architecture.md#life-of-a-run).
 
 ## Inside the agent runtime
 

@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from datetime import date
 from typing import Any
 
+from pydantic_ai.messages import CompactionPart
+
 from wallet_assistant.adapters.web import Web
 from wallet_assistant.agent_runtime.notes import Notes
 from wallet_assistant.agent_runtime.tools.base import Context, Registry, schema_tool, to_json
@@ -14,6 +16,7 @@ from wallet_assistant.application.messages import ConversationMessages
 from wallet_assistant.application.ports import UowFactory
 from wallet_assistant.application.recall import RecallService
 from wallet_assistant.config.settings import AgentSettings, ClientTool
+from wallet_assistant.domain.errors import ValidationFailed
 from wallet_assistant.domain.models import CLIENT
 
 
@@ -57,6 +60,25 @@ def register_knowledge(tools: Registry, knowledge: KnowledgeService) -> None:
         )
 
 
+# What the model reads about the conversation it is in, by agents.recall_this_conversation.
+SEARCHED = {
+    "after_summary": "Once a summary has replaced the start of this conversation, its original messages are found as well.",
+    "always": "The messages of this conversation are found as well.",
+    "never": "This conversation is not among them: you see it already.",
+}
+_READ = "Without `conversation_id` it is this conversation, also what a summary has replaced. search_conversations finds the others."
+READ = {
+    "after_summary": _READ,
+    "always": _READ,
+    "never": "`conversation_id` comes from search_conversations.",
+}
+
+
+def _summarised(ctx: Context) -> bool:
+    """Whether a summary has replaced the start of the conversation that the model sees."""
+    return any(isinstance(p, CompactionPart) for m in ctx.messages for p in m.parts)
+
+
 def register_memory(
     tools: Registry, uow_factory: UowFactory, settings: AgentSettings, recall: RecallService
 ) -> None:
@@ -97,26 +119,73 @@ def register_memory(
         """Remove a note you were given, when the user asks you to forget it. `text` is the note, word for word."""
         return await notes.forget(ctx.deps.run.user_id, text)
 
-    @tools.add()
     async def search_conversations(
         ctx: Context, query: str = "", after: date | None = None, before: date | None = None
     ) -> str:
-        """Search the user's earlier conversations with you, when they refer to one or an earlier answer would help.
+        """Search the user's conversations with you, when they refer to an earlier one or an earlier answer would help.
 
         `query` is what it was about. Leave it empty for the newest exchanges, newest first, such as when the user asks what
         they asked last. `after` and `before` are days (YYYY-MM-DD), both included: for "yesterday" give the same day twice.
-        This conversation is not among them: you see it already.
         """
         run = ctx.deps.run
-        found = await recall.search(run.user_id, query, run.thread_id, after=after, before=before)
+        here = settings.recall_this_conversation == "always" or (
+            settings.recall_this_conversation == "after_summary" and _summarised(ctx)
+        )
+        found = await recall.search(
+            run.user_id, query, "" if here else run.thread_id, after=after, before=before
+        )
         return to_json(found or {"message": "nothing was found"})
 
-    @tools.add()
-    async def read_conversation(ctx: Context, conversation_id: str) -> str:
-        """Read an earlier conversation that search_conversations found."""
-        return to_json(
-            await recall.read(ctx.deps.run.user_id, conversation_id) or {"message": "nothing was found"}
-        )
+    async def read(
+        ctx: Context,
+        conversation_id: str,
+        start: int | None = None,
+        day: date | None = None,
+        most: int | None = None,
+    ) -> str:
+        run = ctx.deps.run
+        if not conversation_id and settings.recall_this_conversation == "never":
+            raise ValidationFailed("conversation_id is missing")
+        found = await recall.read(run.user_id, conversation_id or run.thread_id, start, day, most)
+        return to_json(found or {"message": "nothing was found"})
+
+    async def read_conversation(
+        ctx: Context, conversation_id: str = "", start: int | None = None, day: date | None = None
+    ) -> str:
+        """Read the original messages of a conversation. Each exchange, a question with its answer, has a number.
+
+        `start` is the number to begin with: 1 is the first exchange, -1 the last, and the next number goes on after a
+        part. `day` (YYYY-MM-DD) begins at that day instead. With neither you get the newest exchanges.
+        """
+        return await read(ctx, conversation_id, start, day)
+
+    async def get_first_message(ctx: Context, conversation_id: str = "") -> str:
+        """Read the first question of a conversation and its answer."""
+        return await read(ctx, conversation_id, 1, most=1)
+
+    async def get_recent_messages(ctx: Context, count: int = 5, conversation_id: str = "") -> str:
+        """Read the last questions of a conversation and their answers, oldest first."""
+        return await read(ctx, conversation_id, -max(1, count), most=max(1, count))
+
+    async def get_message(ctx: Context, number: int, conversation_id: str = "") -> str:
+        """Read one question and its answer by its number in the conversation, where 1 is the first and -1 the last."""
+        return await read(ctx, conversation_id, number, most=1)
+
+    async def get_conversation_history(
+        ctx: Context, start: int = 1, day: date | None = None, conversation_id: str = ""
+    ) -> str:
+        """Read a conversation in parts: `start` is the number to begin with, `day` (YYYY-MM-DD) begins at that day instead."""
+        return await read(ctx, conversation_id, start, day)
+
+    about = [search_conversations, read_conversation]
+    if settings.recall_tools == "separate":
+        separate = [get_first_message, get_recent_messages, get_message, get_conversation_history]
+        tools.instead["read_conversation"] = [f.__name__ for f in separate]
+        about += separate
+    for call in about:
+        which = SEARCHED if call is search_conversations else READ
+        call.__doc__ = f"{call.__doc__}\n\n{which[settings.recall_this_conversation]}"
+        tools.add()(call)
 
 
 def register_messages(tools: Registry, messages: ConversationMessages) -> None:
@@ -154,7 +223,7 @@ def register_web(tools: Registry, web: Web) -> None:
     @tools.add()
     async def web_search(query: str) -> str:
         """Search the web. Returns titles, addresses and short extracts; open the best ones with fetch_page."""
-        return to_json(await web.search(query, 8) or {"message": "nothing was found"})
+        return to_json(await web.search(query) or {"message": "nothing was found"})
 
     @tools.add()
     async def fetch_page(url: str) -> str:

@@ -21,8 +21,9 @@ live_config:
 | Skills in Git, S3, a folder | their source, see [Add a skill](how-to/add-a-skill.md) | `skills.refresh_seconds`, without this feature too |
 | Which calls ask the user | section `hitl`, not open by default | the next run |
 | Models, their addresses and keys | section `llm`, not open by default | the next run |
+| Search, chunks and where documents may come from | section `knowledge`, not open by default | the next search or document |
 | MCP servers | section `mcp_servers`, not open by default | the next run |
-| Everything else: features, queue, database, ways to sign in, sandbox | the configuration | a restart |
+| Everything else: features, queue, database, ways to sign in, sandbox, and `rate_limit.backend`, `knowledge.encrypt_passages` and `agents.recall_embedded` | the configuration | a restart |
 
 The sections that are not open by default have one thing in common: whoever changes them decides where conversations and keys are sent, or what runs without a user. Add them to `live_config.sections` when the holders of the scope `admin` may decide that.
 
@@ -39,12 +40,13 @@ curl -X PATCH localhost:8000/v1/admin/config -H "X-API-Key: $KEY" -H "Content-Ty
 
 | | |
 |---|---|
-| `GET /v1/admin/config` | `changes`: what was changed here. `in_use`: the result, with secrets masked. The `ETag` is the version |
+| `GET /v1/admin/config` | `changes`: what was changed here. `in_use`: the result for the open sections, with secrets masked. The `ETag` is the version |
 | `PATCH /v1/admin/config` | All or nothing. With `If-Match`, 412 when somebody else was faster |
 | `GET /v1/admin/config/history` | Who changed what, newest first |
 | `POST /v1/admin/config/rollback` | `{"version": 2}` makes version 2 the newest one again; version 0 is the state without changes |
 | `POST /v1/admin/config/reload` | Look for changes now. Only the process that answers does |
 | `GET`, `PUT`, `DELETE /v1/admin/skills/{name}` | A skill as `{"files": {"SKILL.md": "..."}}` |
+
 ## What happens to a change
 
 ```mermaid
@@ -77,7 +79,7 @@ The configuration files count too: when a file named in `AGENTBURST_CONFIG` or `
 
 ```mermaid
 flowchart LR
-  defaults[Defaults] --> files[Configuration files] --> env[Environment variables] --> api[Changes through the API]
+  defaults[Defaults, profiles] --> files[Configuration files] --> env[Environment variables] --> api[Changes through the API]
   api --> ml[Prompts from MLflow] --> use([In use])
 ```
 
@@ -91,7 +93,7 @@ flowchart LR
 
 Every change is a new version, and versions are never overwritten. Two changes at the same moment: one wins, the other gets 409 or 412.
 
-A secret is never part of a change. A field that holds one takes a reference, `env:NAME` or `file:/path`, `vault:path#field`, and refuses anything else.
+A secret is never part of a change. A field that holds one takes a reference, such as `env:NAME` or `file:/path`, and refuses anything else. All forms: [configuration.md](configuration.md#references-to-secrets).
 
 ## When something is wrong
 

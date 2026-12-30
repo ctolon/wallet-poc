@@ -67,7 +67,7 @@ Copy `src/wallet_assistant/agent_runtime/tools/own/greeting.py` to a new file be
 
 ## 5. Knowledge
 
-Upload a file and let the agent search it: [add-a-knowledge-base.md](how-to/add-a-knowledge-base.md) has the five commands. Development uses the embedding `hash`, which matches words, so ask with words that are in the file.
+Upload a file and let the agent search it: [add-a-knowledge-base.md](how-to/add-a-knowledge-base.md) has the commands. Development uses the embedding `hash`, which matches words, so ask with words that are in the file.
 
 ## 6. A real model
 

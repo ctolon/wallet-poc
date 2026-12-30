@@ -28,8 +28,6 @@ from wallet_assistant.domain.errors import (
 )
 from wallet_assistant.domain.models import EVERY_GROUP, IdempotencyRecord, Principal, Scope
 
-ATTEMPTS_WINDOW = 15 * 60
-
 
 def container(request: Request) -> Container:
     return request.app.state.container
@@ -61,11 +59,12 @@ async def _with_password(request: Request, c: Container, basic: Any, credential:
         name = b""
     address = request.client.host if request.client else ""
     key = f"login:{hashlib.sha256(address.encode() + b'|' + name).hexdigest()[:32]}"
-    allowed, _, reset = await c.limiter.hit(key, most, ATTEMPTS_WINDOW)
+    window = c.settings.auth.basic.attempts_minutes * 60
+    allowed, _, reset = await c.limiter.hit(key, most, window)
     if not allowed:
         raise RateLimited("too many wrong passwords", headers={"Retry-After": str(reset)})
     principal = await basic.authenticate(credential)
-    await c.limiter.forget(key, ATTEMPTS_WINDOW)
+    await c.limiter.forget(key, window)
     return principal
 
 

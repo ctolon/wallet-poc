@@ -34,12 +34,12 @@ PROVIDERS = {
 
 GONE = "The sandbox ended, and its files are gone with it. The next command starts a new one."
 KEEPING = ("docker", "pod")  # providers whose machines can leave their files behind
-SKILLS_AT = "/tmp/skills"  # noqa: S108 - inside the sandbox, where every provider has it
+PLACED = ("docker", "pod", "opensandbox", "microsandbox")  # providers whose folders this process chooses
 
 
-def skill_files(folder: Path) -> dict[str, bytes]:
+def skill_files(folder: Path, at: str) -> dict[str, bytes]:
     files = [f for f in sorted(folder.rglob("*")) if f.is_file() and "__pycache__" not in f.parts]
-    return {f"{SKILLS_AT}/{folder.name}/{f.relative_to(folder).as_posix()}": f.read_bytes() for f in files}
+    return {f"{at}/{folder.name}/{f.relative_to(folder).as_posix()}": f.read_bytes() for f in files}
 
 
 async def _copy(machine: Any, files: dict[str, bytes]) -> None:
@@ -94,11 +94,15 @@ class ThreadSandbox:
             raise RuntimeError(
                 f"sandbox.keep: persistent works with {' and '.join(KEEPING)}, not with {settings.provider}"
             )
+        if settings.provider not in PLACED and not settings.usual_folders:
+            raise RuntimeError(
+                f"sandbox.work_dir and temp_dir cannot be chosen for {settings.provider}, only for {', '.join(PLACED)}"
+            )
         if using is None:
             provider_class(settings.provider)  # a missing package is found when the application starts
         # Created on first use: some clients refuse to exist without a key, and most conversations need none.
         self._s, self._using = settings, using
-        self.work = "/sandbox" if settings.provider == "openshell" else "/workspace"
+        self.work = "/sandbox" if settings.provider == "openshell" else settings.work_dir
         self._open: dict[str, tuple[Any, float]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._given: dict[str, set[str]] = {}
@@ -135,7 +139,7 @@ class ThreadSandbox:
                 self._given[name] = set()
             for folder in skills:
                 if str(folder) not in self._given[name]:  # new files of a skill come from another folder
-                    await _copy(found[0], skill_files(folder))
+                    await _copy(found[0], skill_files(folder, self._s.skills_at))
                     self._given[name].add(str(folder))
             return found[0]
 

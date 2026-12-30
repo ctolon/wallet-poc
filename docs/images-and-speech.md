@@ -29,7 +29,7 @@ A message holds a reference, never the bytes. That keeps checkpoints small, alth
 | Formats | PNG, JPEG, GIF, WebP. The content decides, not the name or the header |
 | Size | `images.max_mb` for each image, at most 20 in a message |
 | How many the model sees | The newest `images.per_request`. In place of older ones it reads that there was an image |
-| Whose they are | The user's. The id of somebody else's image is refused as if it did not exist |
+| Whose they are | The user's. The id of somebody else's image is refused as if it did not exist. An image belongs to one conversation; upload it again for another one |
 | How long they stay | As long as the conversation. An upload that no message has named is deleted after a day |
 
 ## Which models get images
@@ -110,5 +110,7 @@ The text of a recording goes back to the client, not to the agent. The user sees
 | Settings | `speech.transcription` | `speech.synthesis` |
 | Limit | `max_mb` | `max_chars` |
 | Personal data | The recording leaves as it is; it cannot be masked | Removed from the text, unless `external: false` |
+
+`/v1/chat/completions` and `/v1/responses` also take a recording in a message, as `input_audio`. It is turned into text first, and the agent gets that text at once.
 
 Recordings and audio are not stored. Both paths need the scope `chat` and count for `rate_limit`. They are not a live voice call: there is no interrupting, and the answer is read once it is there.

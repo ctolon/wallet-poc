@@ -12,12 +12,13 @@ COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev $EXTRAS --no-editable
 
 FROM python:3.14-slim
+ARG APP_UID=10001
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* # current system packages
-RUN useradd --uid 10001 --no-create-home app && mkdir -p /data/files && chown app /data/files
+RUN useradd --uid $APP_UID --no-create-home app && mkdir -p /data/files && chown app /data/files
 COPY --from=registry.k8s.io/kubectl:v1.38.0 /bin/kubectl /usr/local/bin/kubectl
 COPY --from=build /app/.venv /app/.venv
 ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYDANTIC_AI_NO_BANNER=1
-USER 10001
+USER $APP_UID
 WORKDIR /app
 EXPOSE 8000 9464
 CMD ["wallet-assistant-api"]

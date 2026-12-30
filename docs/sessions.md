@@ -29,6 +29,7 @@ flowchart TB
 | Messages, steps of the agent, files in its working folder, approvals | this conversation |
 | Notes, files under `/memories/`, search in earlier conversations | all conversations of the user, when the agent has those tools |
 | Knowledge bases | all users of an agent that names them |
+
 ## Who the user is
 
 The user comes from the sign-in and never from the request body or the model: the subject of the token, or `X-User-Id` with an API key that has the scope `act_as`. Every query filters by it, so the conversation of somebody else answers 404, as if it did not exist. How to sign in: [security.md](security.md).
@@ -78,7 +79,7 @@ sequenceDiagram
 | The user opens a new conversation | None. Leave out `thread_id` with the first message, or call `POST /v1/threads` when the client wants the id first |
 | Another tab or device | The same user and the same `thread_id` |
 | The list at the side | `GET /v1/threads`, newest first; the title comes from the first message and `PATCH /v1/threads/{id}` changes it |
-| A conversation should not be kept | `/v1/chat/completions` without `X-Thread-Id` |
+| A conversation should not be kept | `/v1/chat/completions` without `X-Thread-Id`, or `/v1/responses` with `store: false` |
 
 When a conversation ends is a decision of the product, so the client makes it: a button, or a new conversation after a day without messages. The server only deletes, after `retention.conversation_days`.
 
@@ -121,11 +122,11 @@ What that means for one message:
 | Prompt of the agent and ground rules | the agent's version, `agents.ground_rules` | yes | 20,000 characters for the prompt |
 | Notes and your context sources | the user | yes, when switched on | `agents.context.max_tokens` |
 | `/memories/AGENTS.md` | the user | with `long_term_memory` | none: keep it short |
-| Summary and messages | the conversation | yes | `summarize_at_tokens`, `agents.keep_messages` |
+| Summary and messages | the conversation | yes | `summarize_at_tokens`, and [what stays](harness.md#the-summary) |
 | Results of tools | the conversation | yes, until they are cleared | `clear_tool_results_at_tokens`, `agents.keep_tool_results` |
 | Other files, earlier conversations, passages | user, knowledge bases | only when the agent looks for them | by tool |
 
-So a fact from yesterday's conversation reaches today's only through the memory of the user. If the agent has no memory tools, a new conversation begins with nothing. And a summary shortens what the model reads, not what is stored: the user still sees every message.
+So a fact from yesterday's conversation reaches today's only through the memory of the user. If the agent has no memory tools, a new conversation begins with nothing. And a summary shortens what the model reads, not what is stored: the user still sees every message, and the agent [finds them again](memory.md#this-conversation-after-a-summary) when it has the tools for it.
 
 An example. Ada has two conversations with an agent that has `save_memory`:
 

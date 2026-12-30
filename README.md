@@ -99,7 +99,7 @@ New here: [the first hour](docs/getting-started.md). Everything else: [docs/READ
 | To | Read |
 |---|---|
 | Understand it | [System design](docs/system-design.md), [architecture](docs/architecture.md), [the harness](docs/harness.md), [memory](docs/memory.md), [knowledge](docs/knowledge.md), [persistence](docs/persistence.md) |
-| Set it up | [Configuration](docs/configuration.md), [adapters](docs/adapters.md), [security](docs/security.md), [sandbox](docs/sandbox.md) |
+| Set it up | [Choose a setup](docs/choose-a-setup.md), [configuration](docs/configuration.md), [adapters](docs/adapters.md), [security](docs/security.md), [live configuration](docs/live-configuration.md), [sandbox](docs/sandbox.md) |
 | Run it | [Operations](docs/operations.md), [Kubernetes](docs/kubernetes.md), [playground and terminal chat](docs/playground-and-chat.md) |
 | Extend it | [Add a tool](docs/how-to/add-a-tool.md), [have several](docs/how-to/have-several.md) of something, [build a custom harness](docs/how-to/build-a-custom-harness.md) and the [other guides](docs/README.md#how-to) |
 
@@ -114,10 +114,10 @@ adapters and agent_runtime implement the ports; bootstrap.py puts everything tog
 
 ## How it behaves
 
-- **Runs.** `invoke` and `stream` run in the API process, `runs` goes through the queue to a worker. When a process dies, another worker continues from the checkpoint. A client that lost its connection continues with `GET /v1/runs/{id}/events` and `Last-Event-ID`.
+- **Runs.** `invoke` and `stream` run in the API process, `runs` goes through the queue to a worker; with Temporal in `steps` all three do. When a process dies, another worker continues from the checkpoint. A client that lost its connection continues with `GET /v1/runs/{id}/events` and `Last-Event-ID`.
 - **Approval.** Every tool that changes something asks the user first. An approval works once, expires, and is tied to the arguments.
 - **Action ledger.** A call that changes something is written down first and carries an idempotency key. A call whose answer was lost is not repeated; its result is looked up. If that fails too, `wallet-assistant-admin actions` lists it and `wallet-assistant-admin settle` closes it.
-- **Personal data.** E-mail addresses, phone numbers, IBANs and card numbers reach an external model as `<EMAIL_1>` and so on. Detection works by pattern: names and postal addresses are not masked. Conversations, approvals, notes and checkpoints are encrypted in the database, uploaded files before they are stored; passages and the vector store are **not**.
+- **Personal data.** E-mail addresses, phone numbers, IBANs, card numbers and Turkish identity numbers reach an external model as `<EMAIL_1>` and so on. Detection works by pattern; names and places need [Presidio](docs/how-to/mask-names.md). Conversations, approvals, notes and checkpoints are encrypted in the database, uploaded files before they are stored; passages are **not**, unless you [switch it on](docs/how-to/encrypt-passages.md), and vectors never are.
 - **Images and speech.** Off by default: `features.images`, `features.speech`, [guide](docs/how-to/add-images-and-speech.md).
 - **From other programs.** Claude Code, Codex, OpenCode, Pi and LiteLLM: [docs/clients.md](docs/clients.md).
 - **Protection.** `guardrails` checks messages, tool results and answers, also while they are streamed, and removes keys from them. `quota.tokens_per_day` limits each user.
@@ -125,7 +125,7 @@ adapters and agent_runtime implement the ports; bootstrap.py puts everything tog
 - **AG-UI.** `POST /v1/agents/{name}/agui`, for clients such as CopilotKit.
 - **A2A.** The card is at `/a2a/{name}/.well-known/agent-card.json`, the endpoint is `POST /a2a/{name}`. Set `a2a.public_url` when others reach it from outside.
 - **Schedules.** `POST /v1/schedules` asks a question regularly, by cron expression.
-- **Temporal.** Every job is a workflow: follow it at http://localhost:8233. When a worker dies, Temporal hands the job to another one, and the run continues from its checkpoint. Only ids and names of tools reach Temporal, never the text of a conversation. `queue.temporal_mode: steps` makes every step of an answer visible: [docs/temporal.md](docs/temporal.md).
+- **Temporal.** Every job is a workflow: follow it at http://localhost:8233. Only ids and names of tools reach Temporal, never the text of a conversation. `queue.temporal_mode: steps` makes every step of an answer visible: [docs/temporal.md](docs/temporal.md).
 
 ## Before production
 

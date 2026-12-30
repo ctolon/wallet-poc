@@ -28,7 +28,11 @@ log = logging.getLogger(__name__)
 SETTINGS = "settings"
 SKILL = "skill:"
 _REFERENCE = re.compile(r"(env|file|vault|aws|azure|gcp):.+")
-_FIXED = {"rate_limit.backend"}
+_FIXED = {
+    "rate_limit.backend",
+    "knowledge.encrypt_passages",
+    "agents.recall_embedded",
+}  # read once, at the start
 Adopt = Callable[[Settings], Awaitable[Callable[[], None]]]
 """Builds everything from settings and refuses what does not fit; calling the result puts it to use."""
 

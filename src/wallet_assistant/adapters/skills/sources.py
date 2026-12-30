@@ -236,4 +236,4 @@ def library(s: SkillSettings, engine: AsyncEngine, *more: SkillSource) -> SkillL
             return FolderSource(x, max_bytes)
         return S3Source(x, s.timeout, max_bytes) if x.type == "s3" else GitSource(x, s.timeout, max_bytes)
 
-    return SkillLibrary([*(source(x) for x in s.sources), *more], s.refresh_seconds, max_bytes)
+    return SkillLibrary([*(source(x) for x in s.sources), *more], s.refresh_seconds, max_bytes, s.folder)

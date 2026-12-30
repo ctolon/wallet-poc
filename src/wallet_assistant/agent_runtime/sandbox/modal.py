@@ -32,7 +32,9 @@ class ModalSandboxes:
         await machine.run(
             ["mkdir", "-p", "/workspace"]
         )  # Modal starts no command in a folder that does not exist
-        return Machine(ref=machine.ref, working_dir="/workspace")
+        capped = Machine(ref=machine.ref, working_dir="/workspace")
+        capped.most = s.max_transfer_mb * 2**20
+        return capped
 
     async def close(self, machine: Any) -> None:
         if machine.ref:

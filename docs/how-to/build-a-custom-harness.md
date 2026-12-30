@@ -206,7 +206,7 @@ A row in the documentation, which `tests/unit/test_docs.py` asks for, and new ta
 
 ```diff
 # docs/agents.md
- | `tool_retries` | Repeats a tool that only reads when it fails for a technical reason |
+ | `tool_retries` | Repeats a tool that only reads when it fails for a technical reason, twice by default ([waits](harness.md#what-is-tried-again)) |
 +| `max_result_chars` | Cuts the middle out of longer tool results |
 ```
 

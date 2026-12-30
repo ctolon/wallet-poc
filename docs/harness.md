@@ -83,7 +83,7 @@ Each part is a capability. `Harness.capabilities()` returns ours, `runtime.py` a
 | `SaveSteps` | always | A checkpoint before every request, see [below](#checkpoints) |
 | `AskFirst` | always | Pauses for calls that need approval |
 | `StopLoops` | always | `max_same_calls`: tells the model to change its approach |
-| `ToolBudgets` | always | `max_tool_calls`, and `max_delegations` for the tool `task`: further calls are answered with the budget they hit |
+| `Budgets` | always | `max_tool_calls`, and `max_delegations` for the tool `task`: further calls are answered with the budget they hit |
 | `CompactionThreshold` + `ClearToolResults` | `clear_tool_results_at_tokens` | Drops old tool results |
 | `CompactionThreshold` + `SummarizingCompaction` | always | Replaces old messages by a summary at `summarize_at_tokens`, 100 000 when empty |
 | `CompactOnRequest` | `compact_tool` | A tool with which the agent asks for a summary |
@@ -160,7 +160,7 @@ flowchart TB
   clean --> result[Result for the model]
 ```
 
-A tool belongs to a registry entry with three facts: the function, `writes`, and its `source` (empty for your own, `mcp:<server>` or `a2a:<peer>` for others). Approval depends on these and on the policy, see [security.md](security.md#approval-policy).
+A tool belongs to a registry entry with three facts: the function, `writes`, and its `source` (empty for your own, `mcp:<server>`, `a2a:<peer>` or `client` for others). Approval depends on these and on the policy, see [security.md](security.md#approval-policy).
 
 What a tool raises decides what happens:
 
@@ -186,9 +186,10 @@ flowchart LR
   unmask --> out[Response]
 ```
 
-- It masks for models with `external: true`, which is the default for everything but `vllm`, `ollama` and `fake`.
+- With `features.pii_masking` it masks for models with `external: true`, which is the default for everything but `vllm`, `ollama` and `fake`.
 - The replacement is the same within a run, so the model can refer to `<EMAIL_1>`, and the tool gets the real address.
 - Once a piece has been streamed there is no fallback, because the user has already read it.
+- The model's thinking is not sent back with the next request, unless `keep_reasoning` is set for it: [adapters.md](adapters.md#models).
 - Names and addresses are only recognised with [Presidio](how-to/mask-names.md), which is off by default.
 
 ## Context
@@ -242,10 +243,20 @@ flowchart LR
 | | Setting of the agent | What is lost |
 |---|---|---|
 | Clear old tool results | `clear_tool_results_at_tokens` | Results except the newest `agents.keep_tool_results`; the calls stay visible |
-| Summarise | `summarize_at_tokens` | Everything but the newest `agents.keep_messages` is replaced by a summary, which costs one model call. `agents.summary_prompt` says how |
+| Summarise | `summarize_at_tokens` | Everything but the newest messages is replaced by a summary, which costs one model call. [More](#the-summary) |
 | Let the agent decide | `compact_tool` | The same, when the agent finds that a topic is finished |
 
 Set the threshold for clearing lower than the one for the summary: clearing is free. The user still sees the whole conversation in `GET /v1/threads/{id}/messages`.
+
+### The summary
+
+| Question | Setting |
+|---|---|
+| When? | `summarize_at_tokens` of the agent, then `agents.summarize_at_tokens`, then 100,000. Set it when the context of the model is smaller |
+| Which model writes it? | `summary_model` of the agent, then `agents.summary_model`, then the agent's own model. A cheaper one saves money, but what it leaves out is gone for the agent |
+| How? | `agents.summary_prompt`, which must contain `{messages}` |
+| What stays word for word? | the newest `agents.keep_messages`; or instead `agents.keep_tokens`, or `agents.keep_percent` of the threshold. Choose one of the last two when messages differ much in length |
+| How does the agent reach the originals? | with `search_conversations` and `read_conversation`, see [memory.md](memory.md#this-conversation-after-a-summary) |
 
 **Tool descriptions** count too. With many tools, `tool_search` leaves them out until the agent looks one up.
 
@@ -269,6 +280,7 @@ A subagent is worth its extra model calls when a side task would fill the contex
 
 - `subagents`: specialists with name, description, prompt, tools, model and skills. The description is what the main agent chooses by.
 - `general_purpose_subagent`: a copy of the agent for long side tasks.
+- `delegation_scripts`: the agent writes a Python script that starts many subagents. Only for subagents that read: [add-a-subagent.md](how-to/add-a-subagent.md#a-team-that-the-agent-puts-together).
 - `a2a.peers` are not subagents but tools: another service answers one question, see [tools.md](tools.md).
 
 A subagent whose tools are all switched off is left out.
@@ -282,14 +294,13 @@ flowchart LR
   rules -- interrupt --> user[Ask the user]
   rules -- allow --> path{Path}
   path -- /memories/ --> mem[(Per user<br/>files: persistent)]
-  path -- /skills/ --> skills[Skill folders<br/>read only]
   path -- others, with sandbox --> box[Sandbox]
   path -- others --> scratch[(Per conversation<br/>table agent_files)]
 ```
 
-The first rule of `file_permissions` that fits operation and path decides; without one the operation is allowed. `*` stays inside a folder, `**` does not. The rules apply to the file tools, **not** to shell commands.
+The first rule of `file_permissions` that fits operation and path decides; without one the operation is allowed. `*` stays inside a folder, `**` does not. The rules apply to the file tools, **not** to shell commands. Outside of a sandbox a file has at most `agents.max_file_kb`, 1024, and a conversation, or `/memories/` of a user, at most `agents.max_files`, 1000.
 
-A **skill** is a folder with a `SKILL.md`. The prompt holds only its name and description; the agent reads the rest when a task fits. Skills come with the code (`src/wallet_assistant/skills`) or from GitHub, GitLab, S3 or the database (`skills.sources`), are checked every `skills.refresh_seconds`, and a changed skill reaches the next run. See [how-to/add-a-skill.md](how-to/add-a-skill.md).
+A **skill** is a folder with a `SKILL.md`. The prompt holds only its name and description; the agent loads the rest with a tool of the part `Skills` when a task fits. Skills come with the code (`src/wallet_assistant/skills`) or from a folder, GitHub, GitLab, S3 or the database (`skills.sources`), are checked every `skills.refresh_seconds`, and a changed skill reaches the next run. See [how-to/add-a-skill.md](how-to/add-a-skill.md).
 
 ## Running code
 
@@ -319,13 +330,13 @@ sequenceDiagram
   A->>R: search_conversations("refund of the bike")
   R->>D: newest answers of this user in the days asked for, agents.recall_runs at most
   D-->>R: encrypted, decrypted here
-  R->>R: rank with BM25, leave out this conversation
-  R-->>A: date, extracts, conversation_id
-  A->>R: read_conversation(conversation_id)
+  R->>R: rank with BM25, leave out what the agent still sees
+  R-->>A: date, extracts, conversation_id, number
+  A->>R: read_conversation(conversation_id, start)
   R-->>A: questions and answers, oldest first
 ```
 
-The search runs in the process, because messages are encrypted in the database and cannot be indexed there. It looks only at finished answers. Words, dates and meaning: [memory.md](memory.md#earlier-conversations). All of it is limited to the user of the run. An agent has the four tools only if its `tools` name them. Which kind to use, several at once, and one of your own: [memory.md](memory.md).
+The search runs in the process, because messages are encrypted in the database and cannot be indexed there. It looks only at finished answers. Words, dates and meaning: [memory.md](memory.md#earlier-conversations). All of it is limited to the user of the run. An agent has these tools only if its `tools` name them. More kinds of notes, such as episodes, are off by default. Which kind to use, several at once, and one of your own: [memory.md](memory.md).
 
 ## Guardrails
 
@@ -434,6 +445,7 @@ How to run each of them: [adapters.md](adapters.md#guards).
 |---|---|---|
 | `max_model_calls` | agent | The last call gets no tools and must answer |
 | `max_tool_calls`, `max_delegations` | agent | Further calls are refused; the model can still answer |
+| `max_parallel_delegations` | agent, or `agents.max_parallel_delegations`; 0 there is no limit | Further subagents wait |
 | `max_same_calls` | agent | The model is told to change its approach |
 | `max_revisions` | agent | The last answer counts |
 | `runs.timeout_seconds` | settings | The run fails with `timeout`. Waiting for the user does not count |
@@ -479,3 +491,5 @@ flowchart TB
 ```
 
 An earlier run that was cancelled or failed can leave calls without a result. Before a new run starts, `settle` answers them with what the ledger knows, so the model does not try again what has already happened. Where checkpoints are kept, and for how long: [persistence.md](persistence.md#checkpoints).
+
+With `queue.temporal_mode: steps`, each answer of the model and the tools it calls are an activity of their own in Temporal: [temporal.md](temporal.md).

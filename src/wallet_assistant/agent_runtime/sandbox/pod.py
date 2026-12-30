@@ -8,7 +8,7 @@ from kubernetes.client.exceptions import ApiException
 from kubernetes.stream import stream
 
 from kubernetes import client, config
-from wallet_assistant.agent_runtime.sandbox.shell import IMAGE, WORKDIR, Kept, ShellMachine, limited
+from wallet_assistant.agent_runtime.sandbox.shell import IMAGE, Kept, ShellMachine, limited
 from wallet_assistant.config.settings import SandboxSettings
 
 LABEL = "wallet_assistant.sandbox"
@@ -172,14 +172,14 @@ class PodSandboxes:
                         "name": "sandbox",
                         "image": s.image or IMAGE,
                         "command": ["sh", "-c", "trap exit TERM; while :; do sleep 3600 & wait; done"],
-                        "workingDir": WORKDIR,
-                        "env": [{"name": k, "value": v} for k, v in {"HOME": WORKDIR, **p.environment}.items()],
+                        "workingDir": s.work_dir,
+                        "env": [{"name": k, "value": v} for k, v in {**s.variables, **p.environment}.items()],
                         "resources": {"limits": size, "requests": {"cpu": "50m", "memory": "64Mi"}},
                         "securityContext": {
                             "allowPrivilegeEscalation": p.privilege_escalation, "readOnlyRootFilesystem": p.read_only,
                             "capabilities": {"drop": ["ALL"], "add": p.capabilities},
                         },
-                        "volumeMounts": [{"name": "work", "mountPath": WORKDIR}, {"name": "tmp", "mountPath": "/tmp"}],  # noqa: S108
+                        "volumeMounts": [{"name": "work", "mountPath": s.work_dir}, {"name": "tmp", "mountPath": s.temp_dir}],
                     }
                 ],
                 "volumes": [
@@ -204,7 +204,7 @@ class PodSandboxes:
 
 class PodSandbox(ShellMachine):
     def __init__(self, name: str, settings: SandboxSettings) -> None:
-        super().__init__("wallet-assistant-pod", name, settings.command_seconds)
+        super().__init__("wallet-assistant-pod", name, settings)
         self.pod, self._namespace = name, settings.namespace
 
     def _run(self, script: str, env: dict[str, str], seconds: int) -> tuple[int, bytes, bytes]:
@@ -233,7 +233,7 @@ class PodSandbox(ShellMachine):
                 core.connect_get_namespaced_pod_exec, self.pod, self._namespace, container="sandbox", command=command,
                 stdin=False, stdout=True, stderr=True, tty=False, binary=True, _preload_content=False,
             )  # fmt: skip
-            out, err = Kept(), Kept()
+            out, err = Kept(self._most), Kept(self._most)
             end = time.monotonic() + seconds + 10
             while ws.is_open() and time.monotonic() < end:
                 ws.update(timeout=1)

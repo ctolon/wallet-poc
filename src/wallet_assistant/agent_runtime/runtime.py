@@ -189,7 +189,7 @@ class PydanticAgentRuntime:
         self._guards, self._load_image = guards, load_image
         self.mcp: Any = {}  # the MCP servers, for what users do with them
         self.names: Find | None = None  # looks for names before a text is masked
-        self._harness = Harness(settings, tools, context, files, sandbox, skills)
+        self._harness = Harness(settings, tools, self._model, context, files, sandbox, skills)
         self._agents: OrderedDict[str, Agent[AgentDeps, Any]] = OrderedDict()
 
     @property
@@ -238,7 +238,7 @@ class PydanticAgentRuntime:
         )
         return {
             "model": c.model or self._s.llm.default,
-            "tools": [n for n in c.tools if n in self._tools],
+            "tools": self._tools.named(c.tools),
             "subagents": [s.name for s in c.subagents] + ["general-purpose"] * c.general_purpose_subagent,
             "skills": skills,
             "files": c.files,
@@ -300,8 +300,8 @@ class PydanticAgentRuntime:
             # switched off since the agent was saved is left out as well.
             return [
                 self._tools[n].tool
-                for n in names
-                if n in self._tools and not (ephemeral and asks(n, None, strangers))
+                for n in self._tools.named(names)
+                if not (ephemeral and asks(n, None, strangers))
             ]
 
         if ephemeral:

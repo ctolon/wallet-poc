@@ -9,6 +9,13 @@ function secret(name: string): string {
   return value;
 }
 
+/** A length of time in seconds, given in a larger unit. */
+function time(name: string, usual: number, unit: number): number {
+  const value = Number(process.env[name] || usual);
+  if (!(value > 0)) throw new Error(`${name} must be a number above 0`);
+  return value * unit;
+}
+
 /** Read when used, not when built: one image serves every environment. */
 export const config = {
   get apiUrl() {
@@ -19,6 +26,12 @@ export const config = {
   },
   get sessionSecret() {
     return secret("SESSION_SECRET");
+  },
+  get sessionIdle() {
+    return time("SESSION_IDLE_MINUTES", 30, 60);
+  },
+  get sessionLongest() {
+    return time("SESSION_MAX_HOURS", 12, 3600);
   },
   get siteUrl() {
     return process.env.SITE_URL?.replace(/\/$/, "") || null;

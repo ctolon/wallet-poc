@@ -19,7 +19,6 @@ from wallet_assistant.application.ports import TextPage
 from wallet_assistant.config.settings import ParserSettings
 from wallet_assistant.domain.errors import ValidationFailed
 
-MAX_UNPACKED = 100 * 2**20
 _OFFICE = "application/vnd.openxmlformats-officedocument."
 BUILT_IN = {
     ".pdf": "application/pdf",
@@ -52,7 +51,7 @@ class DocumentReader:
         """Raises ValidationFailed when there is no way to read the file; other errors are worth another try."""
         s, suffix = self._settings(), f".{name.rsplit('.', 1)[-1].lower()}"
         if suffix in BUILT_IN and not (s.url and s.use == "always"):
-            pages = await asyncio.to_thread(_read, suffix, data)
+            pages = await asyncio.to_thread(_read, suffix, data, s.max_unpacked_mb)
             if any(p.text.strip() for p in pages) or suffix != ".pdf":
                 return pages
             if not s.url:
@@ -105,10 +104,10 @@ class DocumentReader:
         return [TextPage(p, n if len(pages) > 1 else None) for n, p in enumerate(pages, 1)]
 
 
-def _read(suffix: str, data: bytes) -> list[TextPage]:
+def _read(suffix: str, data: bytes, unpacked_mb: int) -> list[TextPage]:
     try:
         if suffix in (".docx", ".pptx", ".xlsx"):
-            _check_size(data)
+            _check_size(data, unpacked_mb)
         return _READERS[suffix](data)
     except (ValidationFailed, RuntimeError):  # the latter: a package is missing
         raise
@@ -116,9 +115,9 @@ def _read(suffix: str, data: bytes) -> list[TextPage]:
         raise ValidationFailed(f"the file could not be read ({type(e).__name__})") from e
 
 
-def _check_size(data: bytes) -> None:
+def _check_size(data: bytes, unpacked_mb: int) -> None:
     with zipfile.ZipFile(io.BytesIO(data)) as z:
-        if sum(x.file_size for x in z.infolist()) > MAX_UNPACKED:
+        if sum(x.file_size for x in z.infolist()) > unpacked_mb * 2**20:
             raise ValueError("the document is too large when unpacked")
 
 

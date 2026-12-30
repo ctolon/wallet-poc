@@ -67,7 +67,7 @@ The risks by name; their numbers change between editions.
 | Risk | Here |
 |---|---|
 | An agent gets more rights than its user | Runs keep user and groups; subagents and other protocols go through the same checks |
-| A poisoned memory works later | Notes are per user, and `save_memory` asks after text of strangers |
+| A poisoned memory works later | Notes are per user, and `save_memory` asks after text of strangers when `hitl.untrusted` names the tools that read it. `features.memory: false` switches notes off |
 | A message from another conversation carries the attack on | The receiver counts as having read text of strangers when the sender had |
 | Chains that do not end | Limits on steps, depth of subagents and time |
 | People approve anything | The question shows the arguments as they will be used, not a summary of the model. Ask rarely, or nobody reads it |

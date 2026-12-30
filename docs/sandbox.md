@@ -93,9 +93,26 @@ All fields: [configuration.md](configuration.md#sandbox).
 
 `network: false` is the default. With `true` the commands reach the internet. `allowed_hosts` limits that to some hosts with `opensandbox`, `openshell`, `microvm` and `microsandbox`.
 
+## Folders
+
+| Setting | Usual | |
+|---|---|---|
+| `sandbox.work_dir` | `/workspace` | Where commands start, and `HOME` |
+| `sandbox.temp_dir` | `/tmp` | `TMPDIR` of the commands |
+| `sandbox.skills_dir` | `skills` in `temp_dir` | Where the files of an agent's skills are put |
+
+```yaml
+sandbox: { work_dir: /home/agent, temp_dir: /scratch }
+```
+
+`docker`, `pod`, `opensandbox` and `microsandbox` take the first two; others have fixed folders, and the application does not start when you change them. Two things to know:
+
+- With `policy.read_only` only these two folders can be written. Programs that write to `/tmp` by name instead of `TMPDIR` fail when `temp_dir` is elsewhere.
+- Machines that are already running keep their old folders until `lifetime_seconds` are over.
+
 ## Long outputs
 
-At most 64 MiB of what a command writes reaches the worker, the same with every provider: what comes after is read and dropped, mostly inside of the machine. The model sees far less of it. With `keep: persistent` there is no limit for the disk with `docker`, because Docker has none for volumes; look at the size of the volumes, or use `pod`, whose volume has a fixed size.
+At most `sandbox.max_transfer_mb`, 64 MB unless you change it, of what a command writes reach the worker: what comes after is read and dropped, mostly inside of the machine. `e2b`, `kubernetes` and `microvm` instead always stop a command after 10 MB, with an error. The model sees at most `sandbox.max_output` characters of it. With `keep: persistent` there is no limit for the disk with `docker`, because Docker has none for volumes; look at the size of the volumes, or use `pod`, whose volume has a fixed size.
 
 ## Headers of the client
 

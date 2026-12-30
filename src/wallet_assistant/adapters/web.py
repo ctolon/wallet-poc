@@ -81,9 +81,9 @@ class Web:
     def __init__(self, settings: WebSettings) -> None:
         self._s = settings
 
-    async def search(self, query: str, limit: int) -> list[dict[str, str]]:
+    async def search(self, query: str) -> list[dict[str, str]]:
         """The query leaves the organisation, so personal data is taken out of it."""
-        s, query = self._s, redact(query)[:400]
+        s, query, limit = self._s, redact(query)[:400], self._s.results
         base = (s.url or ADDRESSES.get(s.provider, "")).rstrip("/")
         key = s.api_key.get_secret_value() if s.api_key else ""
         try:

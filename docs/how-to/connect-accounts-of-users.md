@@ -103,11 +103,11 @@ The first call of a user makes the run wait with the hint. The client stores the
 
 | | |
 |---|---|
-| `GET /v1/mcp/servers` | Each server with `connected` for this user; empty when nobody has to connect |
+| `GET /v1/mcp/servers` | Each server with `connected` for this user; `null` when users have nothing to connect |
 | `POST /v1/mcp/servers/{name}/connect` | Start a sign-in without a conversation; answers with the `url` |
 | `POST /v1/mcp/callback` | Finish it |
 | `PUT /v1/mcp/servers/{name}/key` | Store a key |
-| `DELETE /v1/mcp/servers/{name}/connection` | Forget tokens or key. This does not end the access at the service itself; users do that in their account there |
+| `DELETE /v1/mcp/servers/{name}/connection` | Forget tokens or key. Tokens are also withdrawn at the sign-in service if it offers that. A key stays valid until the user deletes it in their account there |
 
 Tokens and keys are in the table `credentials`, encrypted like messages ([keys](keep-keys-in-a-kms.md)). `POST /v1/privacy/erase` deletes them, and the export leaves them out.
 

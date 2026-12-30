@@ -173,6 +173,11 @@ async def test_the_same_call_sends_once(talking: Client, user: str) -> None:
         await api.c.messages.send(ctx, "call-1", b, "once")
     async with api.c.uow() as uow:
         assert len(await uow.conversation_messages.find(user_id=user)) == 1
+    # Not left for the application of the next module, which uses the same database.
+    async with asyncio.timeout(20):
+        while [r["status"] for r in await runs_of(api, h, b)] != ["succeeded"]:
+            await api.c.messages.deliver_all()
+            await asyncio.sleep(0.05)
 
 
 async def test_a_deleted_conversation_takes_its_messages_along(talking: Client, user: str) -> None:

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { config } from "@/lib/config";
 import { follow } from "@/lib/api";
 import { countdown, when } from "@/lib/format";
 import { applyEvent, startLive, type Live } from "@/lib/live";
@@ -25,6 +26,18 @@ const collect = async (body: ReadableStream<Uint8Array>) => {
   return out;
 };
 const frame = (id: string, type: string, data: object) => `id: ${id}\r\nevent: ${type}\r\ndata: ${JSON.stringify(data)}\r\n\r\n`;
+
+describe("length of a session", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it("can be set", () => {
+    expect([config.sessionIdle, config.sessionLongest]).toEqual([1800, 43200]);
+    vi.stubEnv("SESSION_IDLE_MINUTES", "5");
+    vi.stubEnv("SESSION_MAX_HOURS", "");
+    expect([config.sessionIdle, config.sessionLongest]).toEqual([300, 43200]);
+    vi.stubEnv("SESSION_IDLE_MINUTES", "soon");
+    expect(() => config.sessionIdle).toThrow("SESSION_IDLE_MINUTES");
+  });
+});
 
 describe("event stream", () => {
   it.each([1, 2, 3, 7, 1000])("survives being cut into pieces of %i bytes", async (size) => {

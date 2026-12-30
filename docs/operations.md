@@ -4,7 +4,7 @@
 
 | Command | Does |
 |---|---|
-| `wallet-assistant-api` | Serves HTTP, and runs the agents of `invoke` and `stream` requests |
+| `wallet-assistant-api` | Serves HTTP, and runs the agents of `invoke` and `stream` requests (with [Temporal in `steps`](temporal.md) the workers do) |
 | `wallet-assistant-worker` | Takes jobs from the queue and does what repeats |
 | `wallet-assistant-admin` | Operator commands, see [below](#commands) |
 
@@ -44,11 +44,12 @@ API__SERVE='["admin","agents"]' wallet-assistant-api           # for operators, 
 | Name | Paths |
 |---|---|
 | `agents` | `/v1/agents`, with `invoke`, `stream` and `runs` |
-| `conversations` | `/v1/runs`, `/v1/threads`, `/v1/approvals`, `/v1/privacy` |
+| `conversations` | `/v1/runs`, `/v1/threads`, `/v1/approvals`, `/v1/privacy`, `/v1/capabilities` |
 | `admin` | `/v1/admin` |
 | `memories`, `webhooks` | `/v1/memories`, `/v1/webhooks` |
 | `images`, `audio` | `/v1/images`, `/v1/audio` |
 | `knowledge` | `/v1/knowledge-bases`, `/v1/files`, `/v1/document-sources` |
+| `mcp_servers` | `/v1/mcp` |
 | `schedules` | `/v1/schedules` |
 | `openai` | `/v1/responses`, `/v1/chat/completions`, `/v1/models` |
 | `agui` | `/v1/agents/{id}/agui` |
@@ -81,6 +82,9 @@ The defaults suit one process per container. In Kubernetes start more pods; on a
 | `server.max_connections` | Protects memory. More are answered with 503; an open event stream counts as one |
 | `server.keep_alive_seconds` | Must be longer than the idle timeout of the load balancer in front (uvicorn only) |
 | `database.pool_size` | Per process. The sum over all processes must stay below what PostgreSQL allows |
+| `redis.max_connections`, `redis.event_connections` | Redis allows fewer clients. The second is for the event bus: every open stream holds one connection |
+
+Temporary files, such as copies of skills, certificates and the numbers for `/metrics`, go to the temporary folder of the system. The environment variable `TMPDIR` names another one. It must exist and be writable for the user of the process.
 
 There is no setting for gunicorn: uvicorn and granian start and replace their processes themselves.
 
@@ -108,6 +112,7 @@ Metrics for Prometheus are on port `telemetry.metrics_port` (9464) of every proc
 | `agentburst_approvals_total` | tool, decision |
 | `agentburst_guardrail_verdicts_total` | guard, place, verdict (`allowed` for models only) |
 | `agentburst_jobs_total` | kind, outcome |
+| `agentburst_sign_ins_refused_total` | method |
 | `agentburst_dependency_up` | name |
 
 `deploy/prometheus/alerts.yml` has rules for failing runs, errors, slow answers, services that are down and actions with an unknown outcome. `make alerts` tests them. Grafana has a dashboard in `deploy/grafana`.
@@ -128,11 +133,12 @@ They run in the role `scheduler`. `worker.jobs` changes when: seconds, or a cron
 | `reconciliation` | 60 s | Looks up actions with an unknown outcome |
 | `schedules` | 5 s | Starts the runs that are due |
 | `document_sources` | 15 s | Follows the document sources that are due |
-| `conversation_messages` | 5 s | Delivers what conversations wrote to each other |
-| `dependencies` | 15 s | Measures `agentburst_dependency_up`, in every role |
+| `conversation_vectors` | 15 s | With `features.semantic_recall`: embeds new answers, see [memory.md](memory.md#by-meaning) |
+| `conversation_messages` | 5 s | With `features.conversation_messages`: delivers what conversations wrote to each other |
+| `dependencies` | 15 s | Measures `agentburst_dependency_up` |
 | `retention` | 1 h | Deletes old conversations, notes and files of memory, as `retention` says |
-| `audit_copy` | 10 s | Sends new entries of the audit trail to `audit.copy_to` |
-| `cleanup` | 1 h | Deletes old idempotency records, webhook deliveries, and images no message has named |
+| `audit_copy` | 10 s | With `audit.copy_to`: sends it the new entries of the audit trail |
+| `cleanup` | 1 h | Deletes idempotency records and token counts after a day, webhook deliveries after 30 days, sign-ins that have ended, and images no message has named |
 
 ```yaml
 worker:
@@ -152,11 +158,12 @@ Your own: [how-to/add-a-periodic-job.md](how-to/add-a-periodic-job.md).
 | `hash-password` | For `auth.basic.users` |
 | `dry-run` | [See above](#look-before-starting) |
 | `actions`, `settle ID succeeded\|failed --note …` | Actions with an unknown outcome |
-| `verify-audit` | Check the audit chain |
+| `verify-audit` | Check the [audit chains](#audit-trail) |
 | `rotate-key` | Encrypt everything again after [changing the key](how-to/change-the-encryption-key.md) |
 | `keys`, `keys --new`, `keys --rewrap` | [Keys that the application stores](how-to/keep-keys-in-a-kms.md): list them, make the next one, lock them with another key |
 | `config`, `config --rollback VERSION` | What was changed with [live configuration](live-configuration.md), and back to an earlier version. Works while the application does not start |
 | `skills`, `skills --put FOLDER`, `skills --delete NAME` | Skills in the database |
+| `mcp-tools SERVER` | Print the tools of an MCP server as JSON, for `mcp_servers.<name>.definitions`; `--token-from VARIABLE` when it wants a token |
 | `chat` | Talk to an agent, [playground-and-chat.md](playground-and-chat.md) |
 | `eval` | Ask an agent the questions of a case file, `src/wallet_assistant/evals/cases.yaml` |
 | `eval-search FILE` | [Measure how well documents are found](how-to/add-an-evaluation.md#measure-the-search-alone), and compare settings |
