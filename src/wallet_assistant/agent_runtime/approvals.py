@@ -9,6 +9,8 @@ from posixpath import normpath
 from typing import Any
 
 from wallet_assistant.agent_runtime import commands
+from wallet_assistant.agent_runtime.forwarding import current_run
+from wallet_assistant.agent_runtime.outside import outside
 from wallet_assistant.agent_runtime.tools.base import Registry
 from wallet_assistant.config.settings import HitlSettings, HitlTool
 from wallet_assistant.domain.models import ASK_USER, CLIENT
@@ -116,6 +118,20 @@ class Approvals:
         ):
             return True
         return self._command(asks, args) if tool == SHELL else asks
+
+    async def hopeless(self, calls: Iterable[tuple[str, str, dict[str, Any]]]) -> list[str]:
+        """Ids of the calls, given as id, tool and arguments, that would be refused because an earlier one with the same target
+        is not settled. The user is not asked about them."""
+        actions = self._tools.actions
+        wanted = [c for c in calls if c[1] in self._tools and self._tools[c[1]].writes]
+        if not wanted or actions is None:
+            return []
+
+        async def look() -> list[str]:
+            run = current_run.get()
+            return [id for id, tool, args in wanted if run and await actions.blocked(run, tool, args)]
+
+        return await outside("unresolved", list[str], look)
 
     def exposes(self, tool: str) -> bool:
         """Whether the result of this tool is text of strangers."""

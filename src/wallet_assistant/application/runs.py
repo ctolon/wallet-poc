@@ -44,6 +44,7 @@ from wallet_assistant.domain.models import (
     ASK_USER,
     Approval,
     ApprovalStatus,
+    FlowRun,
     OutboxMessage,
     Principal,
     Run,
@@ -111,6 +112,24 @@ async def queue_webhooks(uow: UnitOfWork, event: str, payload: dict[str, Any]) -
         if event in hook.events:
             delivery = await uow.webhook_deliveries.add(WebhookDelivery(hook.id, event, payload))
             await uow.outbox.add(OutboxMessage(WEBHOOK_JOB, delivery.id))
+
+
+async def end_flows(uow: Any, run: Run) -> None:
+    """After a run ended on its way: its flows end with it, unless one has a call whose result nobody knows."""
+    for flow in await uow.flows.find(limit=100, run_id=run.id, status=["running", "waiting"]):
+        open_ = run.status == RunStatus.FAILED and (
+            flow.reason
+            or await uow.tool_executions.find(limit=1, flow_id=flow.id, status=["pending", "unknown"])
+        )
+        if open_:
+            await uow.flows.cas(
+                flow.id, {}, status="held", reason=flow.reason or "outcome_unknown", updated_at=now()
+            )
+        else:
+            stopped = run.status in (RunStatus.CANCELLED, RunStatus.EXPIRED)
+            await uow.flows.cas(
+                flow.id, {}, status="cancelled" if stopped else "failed", updated_at=now(), finished_at=now()
+            )
 
 
 class RunService:
@@ -215,6 +234,33 @@ class RunService:
                 await uow.outbox.add(OutboxMessage(RUN_JOB, run.id))
             if together:
                 await together(uow, run)
+            await uow.commit()
+        return run
+
+    async def go_on(self, flow: FlowRun, together: Callable[[UnitOfWork, Run], Awaitable[None]]) -> Run:
+        """A run in which an operator lets a flow go on. It has the rights of the run that the flow began in."""
+        async with self._uow() as uow:
+            await uow.lock(f"thread:{flow.thread_id}")
+            before = await uow.runs.get(flow.run_id)
+            if not before:
+                raise NotFound("the run of this flow is gone")
+            if await uow.runs.find(limit=1, thread_id=flow.thread_id, status=list(ACTIVE_STATUSES)):
+                raise Conflict("the conversation has an active run; wait until it is over")
+            request = {k: v for k, v in (before.request or {}).items() if k != "changed"}
+            request["flow"] = {
+                "id": flow.id,
+                "name": flow.name,
+                "call": f"call_{new_id()}",
+                "request": flow.data.get("request", ""),
+            }
+            run = Run(
+                flow.thread_id, before.agent_id, before.agent_version, flow.user_id, [{"role": "user", "content": f"(continued by an operator: {flow.name})"}],
+                groups=before.groups, system_prompt=before.system_prompt, request=request, token_limit=await self._set_aside(uow, flow.user_id),
+            )  # fmt: skip
+            await uow.runs.add(run)
+            await uow.threads.cas(flow.thread_id, {}, updated_at=now())
+            await uow.outbox.add(OutboxMessage(RUN_JOB, run.id))
+            await together(uow, run)
             await uow.commit()
         return run
 
@@ -327,6 +373,7 @@ class RunService:
                 )  # fmt: skip
                 if done:
                     await self._close_approvals(uow, run.id, ApprovalStatus.CANCELLED)
+                    await end_flows(uow, done)
                     await queue_webhooks(uow, "run.cancelled", self._webhook_payload(done))
                 flagged = done or await uow.runs.cas(
                     run.id, {"status": RunStatus.RUNNING}, cancel_requested=True
@@ -517,6 +564,7 @@ class RunService:
             lasting=self.workflows is not None,
             changes=changes if self.workflows else None,
             lease=run.lease_owner,
+            flow=(run.request or {}).get("flow"),
         )
         # The checkpoint, not the job, says what to do next. That makes a repeated or recovered job safe.
         probe = await self._runtime.probe(run, config)
@@ -674,6 +722,7 @@ class RunService:
             )  # fmt: skip
             if not updated:
                 return
+            await end_flows(uow, updated)
             await queue_webhooks(uow, f"run.{status}", self._webhook_payload(updated))
             await uow.commit()
         await self._emit(run.id, f"run.{status}", {"output": output, "error": error, "usage": usage})
@@ -687,6 +736,9 @@ class RunService:
 
     async def _discard(self, run: Run) -> None:
         """Nobody can continue a one-off conversation."""
+        async with self._uow() as uow:
+            flows = await uow.flows.find(limit=100, thread_id=run.thread_id)
+        await self._runtime.forget_flows(flows)
         await self._runtime.delete_thread(run.thread_id)
         if self.workflows:
             await self.workflows.forget(run.id, 0)  # nobody was asked anything
@@ -726,6 +778,7 @@ class RunService:
                         await uow.outbox.add(OutboxMessage(RUN_JOB, run.id))
                     else:
                         closed.append(done)
+                        await end_flows(uow, done)
                         await queue_webhooks(uow, f"run.{status}", self._webhook_payload(done))
             # A process can die between saving a run and starting it; its creation-time lease covers that.
             stale = now() - timedelta(seconds=self._policy.lease_seconds)
@@ -755,6 +808,7 @@ class RunService:
                     expired.add(approval.run_id)
                     closed.append(done)
                     await self._close_approvals(uow, approval.run_id, ApprovalStatus.EXPIRED)
+                    await end_flows(uow, done)
                     await queue_webhooks(uow, "run.expired", self._webhook_payload(done))
             await uow.commit()
         for run in closed:

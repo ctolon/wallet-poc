@@ -51,7 +51,8 @@ from wallet_assistant.agent_runtime.authoring import authoring
 from wallet_assistant.agent_runtime.budget import Budget, budget_of, current_budget
 from wallet_assistant.agent_runtime.config import AgentConfig, FilePermission
 from wallet_assistant.agent_runtime.context import ContextBuilder
-from wallet_assistant.agent_runtime.flows import Asking, FlowModel, current_asking
+from wallet_assistant.agent_runtime.flows.base import FlowsOfRuntime, shown
+from wallet_assistant.agent_runtime.flows.steps import Asking, FlowModel, current_asking
 from wallet_assistant.agent_runtime.forwarding import current_run
 from wallet_assistant.agent_runtime.guards import Guards, RunGuard, current_guard
 from wallet_assistant.agent_runtime.harness import (
@@ -214,7 +215,7 @@ async def _listen_to_subagent(ctx: AgentContext[AgentDeps], events: AsyncIterabl
     await _listen(ctx, events, "subagent")
 
 
-class PydanticAgentRuntime:
+class PydanticAgentRuntime(FlowsOfRuntime):
     def __init__(
         self,
         settings: Settings,
@@ -675,6 +676,19 @@ class PydanticAgentRuntime:
                     await guard.cleaned(m["content"]) if guard and m["role"] != "assistant" else m["content"]
                 )
                 messages.append(self._incoming(run.id, i, {**m, "content": text}))
+            if flow := (run.request or {}).get(
+                "flow"
+            ):  # an operator lets it go on, so it is called before a model is asked
+                messages.append(
+                    ModelResponse(
+                        parts=[
+                            ToolCallPart(
+                                flow["name"], {"request": flow["request"]}, tool_call_id=flow["call"]
+                            )
+                        ],
+                        run_id=run.id,
+                    )
+                )
         return messages, None
 
     async def _think(
@@ -722,6 +736,7 @@ class PydanticAgentRuntime:
             "attempt": ctx.attempt,
             "groups": ctx.groups,
             "exposed": ctx.exposure.seen,
+            "flow": dict(ctx.flow) if ctx.flow else None,
             "used": run.usage,
             "limit": run.token_limit,
             "config": found.config,
@@ -751,7 +766,7 @@ class PydanticAgentRuntime:
         ctx = RunContext(
             run_id, run.thread_id, run.user_id, run.agent_id, begun["attempt"], run.ephemeral,
             tuple(config.get("knowledge_base_ids", ())), config.get("knowledge") or {},
-            approvals=config.get("approvals", {}), groups=tuple(begun["groups"]), lasting=True,
+            approvals=config.get("approvals", {}), groups=tuple(begun["groups"]), lasting=True, flow=begun.get("flow"),
             exposure=Exposure(begun["exposed"], lambda: outside("exposure", None, note)),
         )  # fmt: skip
         live = self.durable.Live(report, begun["used"])
@@ -824,15 +839,13 @@ class PydanticAgentRuntime:
         out = []
         for c in flat.approvals:
             about = flat.metadata.get(c.tool_call_id, {})
-            flow = about.get("flow", {})
-            first = flow.get("n", 0) * 10_000  # a flow may ask several times under one call
-            if pause := about.get("pause"):  # a question of an MCP server, see tools/mcp.py
+            if flow := about.get("flow"):
+                out += [PendingAction(c.tool_call_id, *action) for action in shown(flow)]
+            elif pause := about.get("pause"):  # a question of an MCP server, see tools/mcp.py
                 out += [
-                    PendingAction(c.tool_call_id, first + pause["round"] * 100 + i, ASK_USER, args)
+                    PendingAction(c.tool_call_id, pause["round"] * 100 + i, ASK_USER, args)
                     for i, args in enumerate(pause["shown"])
                 ]
-            elif flow:
-                out.append(PendingAction(c.tool_call_id, first, flow["tool"], flow["args"]))
             else:
                 out.append(PendingAction(c.tool_call_id, 0, c.tool_name, c.args_as_dict()))
         return out

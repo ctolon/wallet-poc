@@ -83,10 +83,13 @@ def periodic(c: Container) -> list[Periodic]:
             await uow.commit()
         if s.memory_file_days:
             await c.runtime.purge_files(now() - timedelta(days=s.memory_file_days))
+        while await c.flows.purge(now() - timedelta(days=s.flow_state_days)):
+            pass
 
     return [
         Periodic("recovery", recovery, max(c.settings.runs.lease_seconds / 3, 1)),
         Periodic("reconciliation", c.actions.reconcile, 60),
+        *([Periodic("held_flows", c.flows.count_held, 60)] if c.settings.features.graph_flows else []),
         *([Periodic("document_sources", c.sources.start_due, 15)] if c.settings.features.rag else []),
         Periodic("schedules", c.schedules.start_due, 5),
         *(

@@ -205,6 +205,14 @@ def send_money(
     return SENT[asked]
 
 
+@mcp.tool(annotations=READS)
+def get_transfer(reference: Annotated[str, Field(pattern=r"^[A-Za-z0-9-]{8,64}$", description="The one it was sent with")]) -> dict[str, Any]:
+    """A transfer of the user, by its reference. An error when there is none."""
+    if sent := SENT.get((current_user()["profile"]["user"], reference)):
+        return sent
+    raise ToolError("There is no transfer with this reference.")
+
+
 def book(user: dict[str, Any], counterparty: str, amount: Decimal, currency: str, reference: str, note: str) -> None:
     account = next(a for a in user["accounts"] if a["currency"] == currency)
     account["available"] = f"{Decimal(account['available']) + amount:.2f}"

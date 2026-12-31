@@ -6,6 +6,10 @@ groups:
         expr: max(agentburst_actions_open) > 0 or sum(increase(agentburst_actions_total{outcome="unknown"}[10m])) > 0
         labels: { severity: critical }
         annotations: { summary: "A call to another system has no confirmed result. List them with `wallet-assistant-admin actions` and close them with `settle`." }
+      - alert: FlowsHeld
+        expr: max(agentburst_flows_held) > 0
+        labels: { severity: critical }
+        annotations: { summary: "A graph flow needs an operator. List them with `wallet-assistant-admin flow-runs --status held`." }
       - alert: ServiceDown
         expr: up{job="wallet_assistant"} == 0 or absent(up{service="api"}) or absent(up{service="worker"})
         for: 1m

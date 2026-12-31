@@ -150,6 +150,8 @@ class SqlUnitOfWork:
         self.runs = repo(t.runs, m.Run)
         self.approvals = repo(t.approvals, m.Approval)
         self.tool_executions = repo(t.tool_executions, m.ToolExecution)
+        self.flows = repo(t.flows, m.FlowRun)
+        self.flow_proposals = repo(t.flow_proposals, m.FlowProposal)
         self.outbox = repo(t.outbox, m.OutboxMessage)
         self.api_keys = repo(t.api_keys, m.ApiKey)
         self.audit_logs = repo(t.audit_logs, m.AuditLog)

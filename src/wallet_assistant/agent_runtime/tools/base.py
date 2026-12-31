@@ -17,10 +17,17 @@ from pydantic_ai import RunContext as AgentContext
 from pydantic_ai import Tool
 from pydantic_core import core_schema
 
-from wallet_assistant.application.actions import ActionService, tool_error
+from wallet_assistant.application.actions import ActionService, Target, current_flow_call, tool_error
 from wallet_assistant.application.ports import RunContext, RunEvent, UowFactory
 from wallet_assistant.config.settings import Backoff, Settings
-from wallet_assistant.domain.errors import AgentburstError, Unavailable
+from wallet_assistant.domain.errors import (
+    ActionUnresolved,
+    AgentburstError,
+    ArgumentsChanged,
+    NeedsOperator,
+    OutcomeUnknown,
+    Unavailable,
+)
 
 log = logging.getLogger(__name__)
 FAILURES = (Unavailable, OSError, TimeoutError, httpx.TransportError)  # technical ones, that may be over soon
@@ -72,6 +79,9 @@ class RegisteredTool:
     source: str = ""  # such as mcp:github
     uses: tuple[str, ...] = ()  # the tools that a graph flow calls
     diagram: str = ""  # of a graph flow, in Mermaid
+    runner: Any = None  # of a graph flow, see flows/base.py
+    operation: str = ""  # what it does, if several tools do the same
+    target: Target | None = None
 
 
 @dataclass(frozen=True)
@@ -105,6 +115,14 @@ def _failed(e: Exception) -> str:
     return tool_error(Unavailable(f"the tool did not answer ({type(e).__name__})"))
 
 
+def for_the_step(e: Exception) -> bool:
+    """A step of a flow has to tell these from a refusal, so they reach it as they are."""
+    return isinstance(e, NeedsOperator) or (
+        current_flow_call.get() is not None
+        and isinstance(e, OutcomeUnknown | ActionUnresolved | ArgumentsChanged)
+    )
+
+
 def to_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
@@ -114,6 +132,7 @@ class Registry(dict[str, RegisteredTool]):
         super().__init__(given or {})
         self.instead: dict[str, list[str]] = {}
         """Tools that an agent gets in place of the one it names."""
+        self.actions: ActionService | None = getattr(given, "actions", None)
 
     def named(self, names: list[str]) -> list[str]:
         """The tools behind the names in an agent. One that is switched off since the agent was saved is left out."""
@@ -127,14 +146,22 @@ class Registry(dict[str, RegisteredTool]):
         """Whether a call can change something."""
         return any(self[n].writes for n in self.reach([name]) if n in self)
 
-    def add(self, *, writes: bool = False, source: str = "") -> Callable[[ToolLike], ToolLike]:
-        """`writes` means the tool changes something: with features.hitl on, the user approves each call."""
+    def add(
+        self, *, writes: bool = False, source: str = "", target: Target | None = None, operation: str = ""
+    ) -> Callable[[ToolLike], ToolLike]:
+        """`writes` means the tool changes something: with features.hitl on, the user approves each call.
+
+        `target` names the arguments that say whom or what it is aimed at, or is a function that finds the lasting id behind
+        them. While the result of a call is not known, no other one with the same target is sent. Never name what may differ
+        from one attempt to the next, such as a text or an amount. Without `target` the whole tool waits. Tools that do the
+        same thing in different ways share an `operation`.
+        """
 
         def register(given: ToolLike) -> ToolLike:
             tool: Tool[Any] = given if isinstance(given, Tool) else Tool(_reported(given))
             if tool.name in self:
                 raise RuntimeError(f"two tools are called '{tool.name}'")
-            self[tool.name] = RegisteredTool(tool, writes, source)
+            self[tool.name] = RegisteredTool(tool, writes, source, operation=operation, target=target)
             return given
 
         return register
@@ -148,7 +175,7 @@ def _reported(call: Callable[..., Awaitable[str]]) -> Callable[..., Awaitable[st
         try:
             return await call(*args, **kwargs)
         except (AgentburstError, *FAILURES) as e:
-            if _again.get() and isinstance(e, FAILURES):
+            if (_again.get() and isinstance(e, FAILURES)) or for_the_step(e):
                 raise
             return _failed(e)
 

@@ -17,7 +17,7 @@ flowchart LR
 | [architecture.md](architecture.md) | Layers, packages, life of a run, recovery, approval, live events, deployment |
 | [components.md](components.md) | Client, API, runtime, stores and what is outside, in one drawing, with the page for each part |
 | [harness.md](harness.md) | Everything around the model: order of the parts, one step, tools, subagents, context, limits, memory, checkpoints |
-| [graph-flows.md](graph-flows.md) | Steps in an order that code decides: when to take one, and how to write it |
+| [graph-flows.md](graph-flows.md) | Steps in an order that code decides: when to take one, how to write it, and what happens when it stops |
 | [memory.md](memory.md) | What an agent can remember, which kind to choose, several at once, one of your own |
 | [knowledge.md](knowledge.md) | Documents: formats and text recognition, passages, both searches, several knowledge bases, better results |
 | [images-and-speech.md](images-and-speech.md) | Pictures in messages, talking to an agent, and who gets to see and hear them |
@@ -99,6 +99,7 @@ flowchart LR
 |---|---|
 | [Back up and restore](how-to/back-up-and-restore.md) | What to save, in which order, and what to look at afterwards |
 | [React to an incident](how-to/react-to-an-incident.md) | Stop an agent, a key or a user; replace a secret that has leaked; find out what happened |
+| [Let a held flow go on](how-to/resume-a-held-flow.md) | A graph flow stopped because nobody knows what became of a call |
 | [Change the encryption key](how-to/change-the-encryption-key.md) | Without a stop |
 | [Keep keys in a KMS or a database](how-to/keep-keys-in-a-kms.md) | The application makes them, a KMS locks them |
 | [Mask names and addresses](how-to/mask-names.md) | With Presidio, before an external model sees them |

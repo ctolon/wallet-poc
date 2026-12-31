@@ -876,6 +876,18 @@ class ContextSettings(BaseModel):
     )
 
 
+class FlowOperator(BaseModel):
+    """What an operator may do with a flow that is held. `two` needs a second person who approves it."""
+
+    edit: Literal["off", "one", "two"] = Field(
+        default="one", description="Correct fields of its state, those that the flow names in `editable`"
+    )
+    resume: Literal["off", "one", "two"] = Field(
+        default="one",
+        description="Let it go on from its last saved step, once the result of every call is settled",
+    )
+
+
 class FlowSettings(BaseModel):
     """What happens to a graph flow when it waits for the user, or when its process dies."""
 
@@ -885,6 +897,24 @@ class FlowSettings(BaseModel):
     )
     save_by_name: dict[str, Literal["steps", "restart"]] = Field(
         default={}, description="The same for single flows"
+    )
+    changed_arguments: Literal["stop", "ask_user", "first_wins"] = Field(
+        default="stop",
+        description="When a step runs again after a crash and asks for something else, and the first call certainly failed. stop: wait for an operator. ask_user: ask for an approval of the new call. first_wins: send nothing and give the step the first result. If the first call succeeded or its result is not known, the flow always stops",
+    )
+    operator: FlowOperator = FlowOperator()
+    parallel_approvals: bool = Field(
+        default=False,
+        description="LangGraph: steps that run at the same time may ask for approvals. The flow goes on once all of them are decided",
+    )
+    checkpoint_schema: str = Field(
+        default="langgraph",
+        pattern=r"^[a-z_][a-z0-9_]{0,62}$",
+        description="LangGraph: schema for the state of flows in PostgreSQL, made by `wallet-assistant-admin migrate`. Not one that has other tables",
+    )
+    experimental_temporal_workflow: bool = Field(
+        default=False,
+        description="LangGraph with queue.temporal_mode workflow: a flow is one activity, and after a crash it goes on from its last saved step",
     )
 
     def of(self, name: str) -> str:
@@ -1638,6 +1668,41 @@ class McpAuth(BaseModel):
         return self
 
 
+class McpAction(BaseModel):
+    """What is known of a tool that changes something. Without it the ledger has to be more careful than necessary."""
+
+    target: list[str] = Field(
+        default=[],
+        description="The arguments that say whom or what it is aimed at. While the result of a call is not known, no other one with the same target is sent. Empty: no other call of this tool",
+    )
+    operation: str = Field(default="", description="A name that tools which do the same thing share")
+    key: str = Field(
+        default="",
+        description="The argument that takes the idempotency key. The model does not see it. Empty: a call whose answer is lost stays unknown",
+    )
+    key_prefix: str = Field(default="", description="What the key begins with; 40 hexadecimal digits follow")
+    lookup: str = Field(
+        default="",
+        description="A tool of this server that only reads and finds an operation by its key, given in the same argument. An error or an empty answer means that it does not know it",
+    )
+    errors_are_final: bool = Field(
+        default=False,
+        description="An error of this tool means that nothing was done. Otherwise its result counts as unknown",
+    )
+
+
+class ActionSettings(BaseModel):
+    """The ledger of operations that change other systems."""
+
+    require_for_mcp_writes: bool = Field(
+        default=False,
+        description="Refuse to start when a tool of an MCP server changes something and is not described under `actions` there",
+    )
+    require_key: bool = Field(
+        default=False, description="Refuse to start when such a tool takes no idempotency key"
+    )
+
+
 class McpServer(BaseModel):
     """Extra tools offered to agents. They know the user only through forward_headers: list no user-data tools without them."""
 
@@ -1671,6 +1736,11 @@ class McpServer(BaseModel):
     read_only: bool = Field(
         default=False, description="False means every call needs approval, unless `hitl` says otherwise"
     )
+    reads: list[str] = Field(
+        default=[],
+        description="Tools of a server that is not read_only which change nothing: they need no approval and are not on the ledger",
+    )
+    actions: dict[str, McpAction] = Field(default={}, description="The tools that change something, by name")
 
 
 class RunSettings(BaseModel):
@@ -1756,6 +1826,11 @@ class RetentionSettings(BaseModel):
     )
     memory_file_days: int | None = Field(
         default=None, ge=1, description="Days since the last change of a file under /memories/"
+    )
+    flow_state_days: int = Field(
+        default=90,
+        ge=1,
+        description="Days since a graph flow ended. One that waits for the user or for an operator is kept",
     )
 
 
@@ -1867,6 +1942,7 @@ class WebhookSettings(BaseModel):
 Surface = Literal[
     "agents",
     "conversations",
+    "flows",
     "admin",
     "memories",
     "images",
@@ -1996,6 +2072,7 @@ class Settings(BaseSettings):
     gcp_secrets: GcpSecretsSettings = GcpSecretsSettings()
     agents: AgentSettings = AgentSettings()
     flows: FlowSettings = FlowSettings()
+    actions: ActionSettings = ActionSettings()
     hitl: HitlSettings = HitlSettings()
     client_tools: dict[str, ClientTool] = Field(
         default={},
@@ -2080,6 +2157,10 @@ class Settings(BaseSettings):
                 )
             if self.features.agent_code:
                 raise ValueError("features.agent_code does not work with queue.temporal_mode: workflow")
+            if self.features.graph_flows and not self.flows.experimental_temporal_workflow:
+                raise ValueError(
+                    "flows of LangGraph with queue.temporal_mode: workflow need flows.experimental_temporal_workflow"
+                )
             if self.queue.contents == "storage" and not self.features.rag:
                 raise ValueError("queue.contents: storage needs features.rag, which has the file storage")
         if "gateway" in self.auth.methods and not self.auth.gateway.addresses:

@@ -24,6 +24,7 @@ from mcp.shared.dispatcher import ProgressFnT
 from mcp_types import HEADER_MISMATCH, ElicitRequest, ElicitResult, Implementation, InputRequiredResult, Tool
 
 from wallet_assistant.adapters.mcp.access import Caller, CredentialStore, McpAccess, SignIn, client
+from wallet_assistant.application.ports import Waits
 from wallet_assistant.config.settings import McpServer
 from wallet_assistant.domain.errors import AgentburstError, Conflict, NotFound, Unavailable, ValidationFailed
 
@@ -31,7 +32,7 @@ ABOUT = Implementation(name="wallet_assistant", version="1.0.0")
 
 
 @dataclass
-class Pause(Exception):
+class Pause(Waits):
     """What a call waits for. Plain data, because it is stored with the conversation."""
 
     server: str

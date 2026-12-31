@@ -16,7 +16,10 @@ import yaml
 from tests.conftest import Client, running
 from tests.integration.test_api import make_agent
 from wallet_assistant.adapters.llm.fake import ScriptedChatModel
+from wallet_assistant.adapters.mcp.client import McpClient
 from wallet_assistant.agent_runtime.flows.own.spending_report import as_csv, twice
+from wallet_assistant.domain.errors import Forbidden, Unavailable
+from wallet_assistant.domain.models import Principal
 
 ROOT = Path(__file__).parents[2]
 SHIPPED = yaml.safe_load((ROOT / "deploy/config.yaml").read_text(encoding="utf-8"))
@@ -55,6 +58,7 @@ async def api(make_settings: Any, wallet: str) -> Any:
         features={"mcp": True, "graph_flows": True},
         mcp_servers={"wallet": {**SHIPPED["mcp_servers"]["wallet"], "url": wallet}},
         hitl=SHIPPED["hitl"],
+        flows=SHIPPED["flows"],
     )
     async with running(settings) as client:
         yield client
@@ -134,6 +138,65 @@ async def test_what_cannot_be_sent_is_not_asked(
     agent = await make_agent(api, tools=["transfer_money"])
     run = await api.ask(as_(api, "liam.carter"), "use transfer_money as I said", agent["slug"])
     assert run["status"] == "succeeded" and reason in run["output"], run
+
+
+def answers_get_lost(monkeypatch: pytest.MonkeyPatch, *tools: str) -> list[dict[str, Any]]:
+    """The wallet does what it is asked, but its answers to these tools do not arrive."""
+    call, sent = McpClient.call, []
+
+    async def lossy(
+        self: Any, caller: Any, name: str, args: dict[str, Any], *more: Any, **options: Any
+    ) -> Any:
+        found = await call(self, caller, name, args, *more, **options)
+        if name == "send_money":
+            sent.append(args)
+        if name in tools:
+            raise Unavailable("the answer was lost")
+        return found
+
+    monkeypatch.setattr(McpClient, "call", lossy)
+    return sent
+
+
+async def test_a_lost_answer_is_looked_up(
+    api: Client, order: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order |= {"to": "sofia", "amount": "1"}
+    agent, sent = await make_agent(api, tools=["transfer_money"]), answers_get_lost(monkeypatch, "send_money")
+    run = await api.ask(as_(api, "emma.wilson"), "use transfer_money 1 to Sofia", agent["slug"])
+    assert "reference" not in run["approvals"][0]["args"]
+    done = await decide(api, "emma.wilson", run)
+    assert "Sent 1.00 EUR to Sofia Rossi" in done["output"], done
+    assert len(sent) == 1 and sent[0]["reference"].startswith("tr-")
+
+
+async def test_what_nobody_knows_waits_for_two_operators(
+    api: Client, order: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order |= {"to": "noah", "amount": "2"}
+    agent, h = await make_agent(api, tools=["transfer_money"]), as_(api, "emma.wilson")
+    with monkeypatch.context() as broken:
+        sent = answers_get_lost(broken, "send_money", "get_transfer")
+        run = await api.ask(h, "use transfer_money 2 to Noah", agent["slug"])
+        done = await decide(api, "emma.wilson", run)
+        assert done["error"]["code"] == "needs_operator", done
+        order["amount"] = "3"  # another amount is still the same person
+        again = await api.ask(h, "use transfer_money 3 to Noah", agent["slug"])
+        assert again["status"] == "succeeded" and not again["approvals"], again
+        assert len(sent) == 1
+    ann, bob = (Principal(x, "test", frozenset({"flows:read", "flows:write"})) for x in ("ann", "bob"))
+    flows = api.c.flows
+    [flow] = await flows.find(ann, 10, status="held")
+    [open_] = (await flows.show(ann, flow.id))["unresolved"]
+    await flows.settle(
+        ann, flow.id, open_["call"], "succeeded", "in the wallet's list", {"reference": sent[0]["reference"]}
+    )
+    proposal = (await flows.resume(ann, flow.id, "settled"))["proposal"]
+    with pytest.raises(Forbidden):
+        await flows.decide(ann, proposal["id"], True)
+    run_id = (await flows.decide(bob, proposal["id"], True))["run_id"]
+    done = await api.until(h, run_id, "succeeded", "failed", "interrupted")
+    assert "Sent 2.00 EUR to Noah Bennett" in done["output"], done
 
 
 async def test_a_report_can_be_downloaded(api: Client, order: dict[str, Any]) -> None:

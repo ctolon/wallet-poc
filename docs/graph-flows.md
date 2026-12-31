@@ -7,6 +7,7 @@ An agent decides itself what to do next. A flow does not: code says which step f
 - [What a step may do](#what-a-step-may-do)
 - [Use it](#use-it)
 - [When it waits or its process dies](#when-it-waits-or-its-process-dies)
+- [When nobody knows what happened](#when-nobody-knows-what-happened)
 - [Limits](#limits)
 
 ## Flow or agent
@@ -53,6 +54,20 @@ stateDiagram-v2
   Refuse --> [*]
 ```
 
+Two libraries can run a flow, and one project can have flows of both:
+
+| | pydantic-graph | LangGraph |
+|---|---|---|
+| Steps are | classes, and the type of `run` says what may follow | functions, joined by edges |
+| Steps side by side | inside one step, with `asyncio.gather` | also as branches of the graph |
+| State after each step | the last one | all of them: `GET /v1/flows/{id}/history` |
+| Correct the state of a held flow | no | the fields in `editable` |
+| State between requests of a conversation | no | with `keeps="conversation"` |
+
+Import `Flow` from `wallet_assistant.agent_runtime.flows` for the first and from `wallet_assistant.agent_runtime.flows.langgraph` for the second. Both have the same `call`, `ask`, approvals and ledger.
+
+### With pydantic-graph
+
 Steps are classes of [pydantic-graph](https://pydantic.dev/docs/ai/graph/); what `run` returns is the next one:
 
 ```python
@@ -80,6 +95,44 @@ def register(flows: Flows) -> None:
 
 The state is a dataclass or a Pydantic model whose fields have defaults. It and the fields of the steps are saved as JSON.
 
+### With LangGraph
+
+It is a [`StateGraph`](https://docs.langchain.com/oss/python/langgraph/graph-api) of LangGraph. The state has `request`, what the user wrote, and `answer`, the result:
+
+```python
+async def write(state: State) -> dict[str, Any]:
+    message = await steps().ask(f"Write the message this request asks for: {state.get('request')}", Message)
+    return message.model_dump()
+
+
+async def send(state: State) -> dict[str, Any]:
+    try:
+        sent = await steps().call("send_message", to=state["to"], text=state["text"])
+    except Rejected:
+        return {"why": "You did not approve it."}
+    return {"answer": f"Sent. Reference: {sent['reference']}"}
+
+
+def register(flows: Flows) -> None:
+    graph = StateGraph(State)
+    graph.add_node("write", write)
+    ...
+    flows.add(Flow("announce", "Write a message and send it once approved.", graph, uses=("send_message",)))
+```
+
+Add the graph as it is, without `compile`: the application decides where its steps are saved.
+
+What the example does not show:
+
+```python
+Flow("send_money", "Send money to a person.", graph, uses=("find_person", "send_money"),
+     editable=("text",),        # fields an operator may correct while the flow is held
+     keeps="conversation")      # the next request in this conversation finds the state as the last one left it
+```
+
+A step may return only values that LangGraph can save: text, numbers, lists, objects of plain values, Pydantic models. Steps that are graphs of their own, and a `retry_policy`, are refused at the start, because their calls would have no lasting ids. Steps that run side by side may not ask the user; `flows.parallel_approvals: true` allows it, and the flow then goes on once every question is answered.
+
+
 `wallet-assistant-admin flows announce` draws it from the code, so the picture in your documentation can be made again after a change. Switch flows on:
 
 ```yaml
@@ -98,6 +151,7 @@ features:
 
 - A tool that is not in `uses` is refused. If one in `uses` is switched off, the flow is left out and the log says so.
 - When the user does not approve, `call` raises `Rejected`; when a tool fails, `StepFailed`. A step can catch them. If none does, the flow ends and the message is its answer.
+- When nobody knows whether a call was applied, `OutcomeUnknown` stops the flow. It is no `StepFailed`; let it pass.
 - Independent reading calls can run at the same time inside one step with `asyncio.gather`.
 
 ## Use it
@@ -136,7 +190,7 @@ sequenceDiagram
 | `steps`, the default | the step and the state before each step | goes on with the step it was in |
 | `restart` | what the user decided, and what the model answered up to then | starts again from the first step |
 
-`flows.save_by_name` sets it for single flows. With `restart` the steps run again after an approval, but the model is not asked again: they get the answers it gave before the flow waited. After a crash it is asked again and may write something else; then the user is asked again as well, because an approval counts for exactly the arguments they saw.
+`flows.save_by_name` sets it for single flows. With `restart` the steps run again after an approval, but the model is not asked again: they get the answers it gave before the flow waited. Its answers are saved at once, so the same holds after a crash. An approval counts for exactly the arguments the user saw.
 
 A step that was interrupted runs again from its beginning. So:
 
@@ -145,9 +199,37 @@ A step that was interrupted runs again from its beginning. So:
 
 A call that is on the ledger is not sent again, whichever mode is set.
 
+## When nobody knows what happened
+
+A payment is on its way when the process dies, or the bank does not answer. Going on could pay twice, so the flow stops and is **held**:
+
+```mermaid
+flowchart LR
+  call[Step calls a tool] --> known{Result known?}
+  known -- yes --> next[Next step]
+  known -- no --> look[Look it up with<br/>the idempotency key]
+  look -- found --> next
+  look -- not found --> held([Held])
+  held --> op[Operator asks the<br/>other system, settles] --> again[New run goes on from<br/>the last saved step]
+```
+
+| Reason | What happened |
+|---|---|
+| `outcome_unknown` | A call left, and nobody knows whether it was applied |
+| `arguments_changed` | The step ran again after a crash and wants something else than the first time |
+| `action_unresolved` | An earlier call with the same target, perhaps from another conversation, has no known result |
+| `run_failed` | The run ended while a call was under way |
+
+The run fails with the code `needs_operator`, and the conversation stays usable. [Let a held flow go on](how-to/resume-a-held-flow.md) says what to do then.
+
+`flows.changed_arguments` decides about the second case, but only if the first call certainly failed: `stop` (the default) waits for an operator, `ask_user` asks for an approval of the new call, `first_wins` keeps the first result and sends nothing. If the first call succeeded, or nobody knows, the flow always stops.
+
+`GET /v1/flows` lists the flows of the user with their steps. With the scope `flows:read` it lists all of them, and `GET /v1/flows/{id}` shows the state with personal data hidden.
+
 ## Limits
 
 - A flow cannot ask for approval in a one-off request without a conversation. It says so instead of running.
+- Branching a conversation does not copy the state of its flows.
 - `max_model_calls` of the agent also limits `ask`.
 - Changing the steps of a flow while one is waiting: a removed or renamed step cannot be continued, and that run fails. Let waiting runs end first, or keep the old step.
 - In Temporal a flow is one activity, however many steps it has. See [temporal.md](temporal.md).

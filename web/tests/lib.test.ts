@@ -155,6 +155,7 @@ describe("what the browser may reach", () => {
     ["user", "GET", "threads/%2e%2e", false], ["user", "POST", "agents", false], ["user", "GET", "runs/a\n", false],
     ["staff", "GET", "admin/usage", true], ["staff", "POST", "agents/assistant/runs", true], ["staff", "GET", "threads", false], ["staff", "DELETE", "threads/1", false], ["staff", "GET", "threads", false],
     ["staff", "POST", "privacy/erase", false],
+    ["staff", "GET", "flows/9f2c/history", true], ["staff", "POST", "flows/9f2c/actions/9f2c.send.2.1/settle", true], ["user", "GET", "flows", false], ["user", "POST", "flows/9f2c/resume", false],
   ] as const)("%s %s %s: %s", (role, method, path, ok) => expect(allowed(role, method, path)).toBe(ok));
 
   it.each([

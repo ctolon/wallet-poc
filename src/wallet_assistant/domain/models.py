@@ -48,6 +48,8 @@ class Scope(StrEnum):
     AGENTS_WRITE = "agents:write"
     KNOWLEDGE_READ = "knowledge:read"
     KNOWLEDGE_WRITE = "knowledge:write"
+    FLOWS_READ = "flows:read"
+    FLOWS_WRITE = "flows:write"
     ADMIN = "admin"
 
 
@@ -228,10 +230,49 @@ class ToolExecution:
     user_id: str
     tool: str
     args_hash: str
-    status: str = "pending"  # pending | succeeded | failed | unknown
+    status: str = "pending"  # pending | waiting (nothing was sent yet, the other system asked something) | succeeded | failed | unknown
     result: dict[str, Any] | None = None
+    operation: str | None = None  # what it does; tools that do the same share it
+    target_hash: str | None = None  # whom or what it is aimed at; None stands for everything
+    flow_id: str | None = None
     created_at: datetime = field(default_factory=now)
     finished_at: datetime | None = None
+
+
+@dataclass
+class FlowRun:
+    """One execution of a graph flow. It outlives the run it began in, because an operator may take it up again."""
+
+    id: str
+    user_id: str
+    thread_id: str
+    run_id: str  # the newest one that worked on it
+    call: str  # the tool call it answers
+    name: str
+    engine: str  # pydantic_graph | langgraph
+    data: dict[str, Any] = field(default_factory=dict)  # see agent_runtime/flows/base.py
+    status: str = "running"  # running | waiting (for the user) | held (for an operator) | completed | failed | cancelled
+    reason: str | None = None  # why it is held, as the code of an error
+    edits: int = 0
+    created_at: datetime = field(default_factory=now)
+    updated_at: datetime = field(default_factory=now)
+    finished_at: datetime | None = None
+
+
+@dataclass
+class FlowProposal:
+    """What one operator wants to do and another one has to approve, see flows.operator."""
+
+    flow_id: str
+    kind: str  # edit | resume
+    data: dict[str, Any]
+    version: str  # of the flow; once it changes, the proposal is void
+    proposed_by: str
+    status: str = "pending"  # pending | approved | rejected
+    decided_by: str | None = None
+    id: str = field(default_factory=new_id)
+    created_at: datetime = field(default_factory=now)
+    decided_at: datetime | None = None
 
 
 @dataclass

@@ -96,7 +96,7 @@ The tables are written from the code by `docs/tables.py`, and a test compares th
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
-| `api.serve` | list of `agents` or `conversations` or `admin` or `memories` or `images` or `audio` or `knowledge` or `webhooks` or `openai` or `agui` or `a2a` or `mcp_servers` or `mcp` or `schedules` | empty | Parts of the API this process serves; every part whose feature is on when empty. `features` decides for the whole installation, this for one process |
+| `api.serve` | list of `agents` or `conversations` or `flows` or `admin` or `memories` or `images` or `audio` or `knowledge` or `webhooks` or `openai` or `agui` or `a2a` or `mcp_servers` or `mcp` or `schedules` | empty | Parts of the API this process serves; every part whose feature is on when empty. `features` decides for the whole installation, this for one process |
 | `api.host` | text | `0.0.0.0` | Address to listen on |
 | `api.port` | number | `8000` | Port to listen on |
 | `api.cors_origins` | list of text | empty | Websites whose scripts may call the API |
@@ -516,6 +516,21 @@ What happens to a graph flow when it waits for the user, or when its process die
 |---|---|---|---|
 | `flows.save` | `steps` or `restart` | `steps` | steps: each step is saved before the next one, and the flow goes on where it was. restart: only the user's decisions are kept, and it starts again |
 | `flows.save_by_name` | map of `steps` or `restart` | empty | The same for single flows |
+| `flows.changed_arguments` | `stop` or `ask_user` or `first_wins` | `stop` | When a step runs again after a crash and asks for something else, and the first call certainly failed. stop: wait for an operator. ask_user: ask for an approval of the new call. first_wins: send nothing and give the step the first result. If the first call succeeded or its result is not known, the flow always stops |
+| `flows.operator.edit` | `off` or `one` or `two` | `one` | Correct fields of its state, those that the flow names in `editable` |
+| `flows.operator.resume` | `off` or `one` or `two` | `one` | Let it go on from its last saved step, once the result of every call is settled |
+| `flows.parallel_approvals` | true or false | `false` | LangGraph: steps that run at the same time may ask for approvals. The flow goes on once all of them are decided |
+| `flows.checkpoint_schema` | text | `langgraph` | LangGraph: schema for the state of flows in PostgreSQL, made by `wallet-assistant-admin migrate`. Not one that has other tables |
+| `flows.experimental_temporal_workflow` | true or false | `false` | LangGraph with queue.temporal_mode workflow: a flow is one activity, and after a crash it goes on from its last saved step |
+
+### actions
+
+The ledger of operations that change other systems.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `actions.require_for_mcp_writes` | true or false | `false` | Refuse to start when a tool of an MCP server changes something and is not described under `actions` there |
+| `actions.require_key` | true or false | `false` | Refuse to start when such a tool takes no idempotency key |
 
 ### hitl
 
@@ -752,6 +767,14 @@ Extra tools offered to agents. They know the user only through forward_headers: 
 | `mcp_servers.<name>.timeout` | number | `300` | For one call |
 | `mcp_servers.<name>.forward_headers` | list of text | empty | Headers of the client that travel on, such as x-tenant-id or x-corp-*; authorization, cookie and x-api-key only when named in full |
 | `mcp_servers.<name>.read_only` | true or false | `false` | False means every call needs approval, unless `hitl` says otherwise |
+| `mcp_servers.<name>.reads` | list of text | empty | Tools of a server that is not read_only which change nothing: they need no approval and are not on the ledger |
+| `mcp_servers.<name>.actions` | map of McpAction | empty | The tools that change something, by name |
+| `mcp_servers.<name>.actions.<name>.target` | list of text | empty | The arguments that say whom or what it is aimed at. While the result of a call is not known, no other one with the same target is sent. Empty: no other call of this tool |
+| `mcp_servers.<name>.actions.<name>.operation` | text | empty | A name that tools which do the same thing share |
+| `mcp_servers.<name>.actions.<name>.key` | text | empty | The argument that takes the idempotency key. The model does not see it. Empty: a call whose answer is lost stays unknown |
+| `mcp_servers.<name>.actions.<name>.key_prefix` | text | empty | What the key begins with; 40 hexadecimal digits follow |
+| `mcp_servers.<name>.actions.<name>.lookup` | text | empty | A tool of this server that only reads and finds an operation by its key, given in the same argument. An error or an empty answer means that it does not know it |
+| `mcp_servers.<name>.actions.<name>.errors_are_final` | true or false | `false` | An error of this tool means that nothing was done. Otherwise its result counts as unknown |
 
 ### runs
 
@@ -781,6 +804,7 @@ Automatic deletion. Empty means kept until somebody deletes it. The action ledge
 | `retention.conversation_days` | number, at least 1 | empty | Days since the last message |
 | `retention.note_days` | map of number | empty | Days since a note was written, for each kind: `{ episode: 90 }`. `fact` stands for the notes of `save_memory` |
 | `retention.memory_file_days` | number, at least 1 | empty | Days since the last change of a file under /memories/ |
+| `retention.flow_state_days` | number, at least 1 | `90` | Days since a graph flow ended. One that waits for the user or for an operator is kept |
 
 ### audit
 

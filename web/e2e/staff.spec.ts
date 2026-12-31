@@ -25,8 +25,9 @@ test("every page works in light and dark @phone", async ({ page }, info) => {
   const system = await page.evaluate(async () => (await fetch("/api/staff/v1/admin/features")).json());
   for (const [i, theme] of ["light", "dark"].entries()) {
     if (i) await page.getByRole("button", { name: "Light/dark" }).click();
-    for (const [path, title] of [["", "Usage"], ["/feedback", "Feedback"], ["/assistants", "Assistants"], ["/knowledge", "Knowledge bases"], ["/audit", "Audit log"], ["/keys", "API keys"], ["/webhooks", "Webhooks"], ["/system", "System"]] as const) {
+    for (const [path, title] of [["", "Usage"], ["/feedback", "Feedback"], ["/assistants", "Assistants"], ["/flows", "Flows"], ["/knowledge", "Knowledge bases"], ["/audit", "Audit log"], ["/keys", "API keys"], ["/webhooks", "Webhooks"], ["/system", "System"]] as const) {
       if (path === "/knowledge" && !system.features.rag) continue;
+      if (path === "/flows" && !system.features.graph_flows) continue;
       await page.getByRole("navigation", { name: "Administration" }).getByRole("link", { name: title, exact: true }).click();
       await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
       await expect(page.getByRole("status", { name: "Loading" })).toHaveCount(0);

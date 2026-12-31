@@ -77,6 +77,8 @@ erDiagram
   threads ||--o{ runs : thread_id
   agents ||--o{ runs : agent_id
   runs ||--o{ approvals : run_id
+  threads ||--o{ flows : thread_id
+  flows ||--o{ flow_proposals : flow_id
   runs ||--o{ feedback : run_id
   threads |o--o{ images : thread_id
   threads ||--o{ conversation_messages : to_thread
@@ -178,11 +180,56 @@ The ledger of actions: one row for each call that changes something, written bef
 | `user_id` | text | no | Whose it is, as the sign-in or the client names the user. |
 | `tool` | text | no | Name of the tool. |
 | `args_hash` | text | no | Fingerprint of tool and arguments. |
-| `status` | text | no | `pending`, `succeeded`, `failed`, or `unknown` when the other system did not confirm. |
+| `status` | text | no | `pending`, `succeeded`, `failed`, `unknown` when the other system did not confirm, or `waiting` when an MCP server asked the user something before it did anything. |
 | `result` | text | yes | What the other system said. **Encrypted.** |
 | `finished_at` | timestamp with time zone | yes | When the outcome was known. |
+| `operation` | text | yes | What the call does. Tools that do the same in different ways share it. |
+| `target_hash` | text | yes | Fingerprint of whom or what it is aimed at. While a call is `pending` or `unknown`, no other one of this user with the same operation and target is sent. Empty: no other call of the operation at all. |
+| `flow_id` | text | yes | The graph flow whose step made the call, a row of `flows`. |
 
-Indexes: `created_at` where `status IN ('pending','unknown')`; `run_id`; `user_id`, `created_at`.
+Indexes: `created_at` where `status IN ('pending','unknown')`; `flow_id`; `run_id`; `user_id` where `status IN ('pending','unknown')`; `user_id`, `created_at`.
+
+#### flows
+
+A graph flow from its start to its end, which may be in another run than the one it began in. See [graph-flows.md](graph-flows.md).
+
+| Column | Type | Empty | Meaning |
+|---|---|---|---|
+| `id` | text | no | Fingerprint of the run and the call that started it, or of the conversation and the flow with `keeps="conversation"`. |
+| `created_at` | timestamp with time zone | no | When the row was written. |
+| `user_id` | text | no | Whose it is, as the sign-in or the client names the user. |
+| `thread_id` | text | no | The conversation → `threads.id`, deleted with it. |
+| `run_id` | text | no | The newest run that worked on it. |
+| `call` | text | no | The tool call in that run. |
+| `name` | text | no | Name of the flow. |
+| `engine` | text | no | `pydantic_graph` or `langgraph`. |
+| `data` | text | no | The request, what the user decided, what the model answered, and what it waits for, as JSON. With pydantic-graph also the step and the state. **Encrypted.** |
+| `status` | text | no | `running`, `waiting` for the user, `held` for an operator, `completed`, `failed` or `cancelled`. |
+| `reason` | text | yes | Why it is held: `outcome_unknown`, `arguments_changed`, `action_unresolved` or `run_failed`. |
+| `edits` | integer | no | How often an operator has changed its state. |
+| `updated_at` | timestamp with time zone | no | Last change. |
+| `finished_at` | timestamp with time zone | yes | When it ended; `retention.flow_state_days` counts from here. |
+
+Indexes: `run_id`; `status`, `created_at`; `thread_id`; `user_id`.
+
+#### flow_proposals
+
+What an operator wants to do with a held flow, where the settings ask for a second person.
+
+| Column | Type | Empty | Meaning |
+|---|---|---|---|
+| `id` | text | no | Time-ordered UUID (version 7), so new rows are at the end of the index. |
+| `created_at` | timestamp with time zone | no | When the row was written. |
+| `flow_id` | text | no | The flow → `flows.id`, deleted with it. |
+| `kind` | text | no | `edit` or `resume`. |
+| `data` | text | no | The new values and the reason, as JSON. **Encrypted.** |
+| `version` | text | no | Fingerprint of the flow at that moment. After any change to the flow the proposal is void. |
+| `proposed_by` | text | no | Who proposed it, and so may not approve it. |
+| `status` | text | no | `pending`, `approved` or `rejected`. |
+| `decided_by` | text | yes | Who decided. |
+| `decided_at` | timestamp with time zone | yes | When. |
+
+Indexes: `flow_id`.
 
 #### feedback
 
@@ -276,14 +323,14 @@ Indexes: `thread_id`, `scope`, `seq`.
 
 #### subagent_states
 
-Subagents that wait for an approval, and how far graph flows are. Deleted when the run ends.
+Subagents that wait for an approval. Deleted when the run ends.
 
 | Column | Type | Empty | Meaning |
 |---|---|---|---|
-| `id` | text | no | The call that started the subagent or the flow. |
+| `id` | text | no | The call that started the subagent. |
 | `created_at` | timestamp with time zone | no | When the row was written. |
 | `thread_id` | text | no | The conversation, a row of `threads`. |
-| `content` | text | no | Its messages and waiting calls, or the step and state of the flow. **Encrypted.** |
+| `content` | text | no | Its messages and waiting calls. **Encrypted.** |
 
 Indexes: `thread_id`.
 
@@ -720,6 +767,9 @@ Skills of a source of type `postgres`.
 
 <!-- end of tables -->
 
+## State of flows
+
+With `features.graph_flows`, the state of flows written with LangGraph is in tables that LangGraph makes itself, in the schema `langgraph` (`flows.checkpoint_schema`): `checkpoints` has one row for each step, `checkpoint_blobs` the values, `checkpoint_writes` what steps returned, and `checkpoint_migrations` the version of these tables. `thread_id` is the id of a flow in the table `flows`; there is no foreign key, and the application deletes the rows with the flow. The values are encrypted, so read them with `wallet-assistant-admin flow-run show`. `wallet-assistant-admin migrate` makes the tables.
 ## Table of Alembic
 
 #### alembic_version
@@ -816,4 +866,4 @@ With a backend `sqlite` a part has a file of its own instead of a server.
 | `source` | text | File name, page and headings |
 | `vector` | blob | The meaning, as 32-bit floats |
 
-`state.db`, with `persistence.checkpoints: sqlite` or `persistence.agent_files: sqlite`, has the tables of [State of agents](#state-of-agents) in the same form.
+`flows.db` holds the [state of flows](#state-of-flows) of LangGraph. `state.db`, with `persistence.checkpoints: sqlite` or `persistence.agent_files: sqlite`, has the tables of [State of agents](#state-of-agents) in the same form.

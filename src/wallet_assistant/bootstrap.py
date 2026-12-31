@@ -31,6 +31,7 @@ from wallet_assistant.adapters.persistence.checkpoints import CheckpointStore
 from wallet_assistant.adapters.persistence.crypto import Cipher
 from wallet_assistant.adapters.persistence.dialect import beside, is_sqlite, make_engine
 from wallet_assistant.adapters.persistence.encrypted_storage import EncryptedStorage
+from wallet_assistant.adapters.persistence.flow_checkpoints import open_flow_checkpoints
 from wallet_assistant.adapters.persistence.passages import PassageIndex
 from wallet_assistant.adapters.persistence.tables import STATE_FILE, STATE_TABLES, metadata
 from wallet_assistant.adapters.persistence.uow import uow_factory
@@ -48,8 +49,9 @@ from wallet_assistant.adapters.webhook_sender import SafeWebhookSender
 from wallet_assistant.agent_runtime import context
 from wallet_assistant.agent_runtime.approvals import Approvals
 from wallet_assistant.agent_runtime.context import own as own_context
-from wallet_assistant.agent_runtime.flows import Flows
 from wallet_assistant.agent_runtime.flows import own as own_flows
+from wallet_assistant.agent_runtime.flows.base import Flows, Parts
+from wallet_assistant.agent_runtime.flows.steps import flow_tool
 from wallet_assistant.agent_runtime.guards import Checks, Guards
 from wallet_assistant.agent_runtime.guards import own as own_guards
 from wallet_assistant.agent_runtime.guards.models import judges
@@ -61,17 +63,19 @@ from wallet_assistant.agent_runtime.tools import a2a as a2a_tools
 from wallet_assistant.agent_runtime.tools import builtin, own
 from wallet_assistant.agent_runtime.tools import mcp as mcp_tools
 from wallet_assistant.agent_runtime.tools.base import Registry, Toolbox, to_json
-from wallet_assistant.application.actions import ActionService
+from wallet_assistant.application.actions import ActionService, Target
 from wallet_assistant.application.admin import ApiKeyService, WebhookService
 from wallet_assistant.application.agents import AgentService
 from wallet_assistant.application.artifacts import ArtifactService, folders_for
 from wallet_assistant.application.audit import Audit
+from wallet_assistant.application.flows import FlowRecords, FlowService
 from wallet_assistant.application.images import ImageService
 from wallet_assistant.application.knowledge import KnowledgeService
 from wallet_assistant.application.messages import ConversationMessages
 from wallet_assistant.application.ports import (
     AuditSink,
     EventBus,
+    FlowPolicy,
     MessageQueue,
     RateLimiter,
     RunContext,
@@ -107,6 +111,7 @@ class Container:
     agents: AgentService
     threads: ThreadService
     runs: RunService
+    flows: FlowService
     actions: ActionService
     messages: ConversationMessages
     images: ImageService
@@ -253,7 +258,11 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
         def needs_approval(ctx: RunContext, tool: str) -> bool:
             return runtime.approvals.asks(tool, own=ctx.approvals, writes=True, exposed=ctx.exposure.seen)
 
-        actions = ActionService(uow, audit, telemetry, needs_approval)
+        def aim(tool: str) -> tuple[str, Target | None]:
+            found = runtime.registry.get(tool)
+            return (found.operation or tool, found.target) if found else (tool, None)
+
+        actions = fixed.actions = ActionService(uow, audit, telemetry, needs_approval, aim)
         box = Toolbox(settings, actions, uow, closing)
         own.register(fixed, box)
         checks = Checks()
@@ -326,6 +335,10 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
             telemetry.instrumentation(),
         )
 
+        flow_saver: Any = None
+        if f.graph_flows:
+            flow_saver = await stack.enter_async_context(open_flow_checkpoints(settings, cipher))
+
         async def made_from(s: Settings) -> PydanticAgentRuntime:
             tools = Registry(fixed)
             if f.memory:
@@ -342,11 +355,14 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
                 builtin.register_memory(tools, uow, s.agents, recall)
             servers = McpServers(s.mcp_servers if f.mcp else {}, CredentialStore(uow))
             if f.mcp:
-                await mcp_tools.register(tools, servers, f.hitl, s.retries.tools)
+                await mcp_tools.register(tools, servers, f.hitl, s.retries.tools, actions, s.actions)
             if f.graph_flows:
                 flows = Flows()
                 own_flows.register(flows)
-                flows.join(tools, s, state[0], Approvals(f.hitl, s.hitl, tools))
+                flows.join(
+                    Parts(tools, s, Approvals(f.hitl, s.hitl, tools), actions, FlowRecords(uow), flow_saver),
+                    flow_tool,
+                )
             guards = (
                 Guards(s.guardrails, checks, judges(s, guard_http), telemetry.guard_decided)
                 if f.guardrails
@@ -364,6 +380,7 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
                 sandbox,
                 skills,
             )
+            made.flow_saver = flow_saver
             made.names = NameFinder(s.names, guard_http) if s.names.url else None
             made.mount(folders_for(artifacts, knowledge))
             made.mcp = servers
@@ -383,6 +400,15 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
 
         runtime = await made_from(settings)
         runs = RunService(uow, runtime, bus, actions, audit, telemetry, policy(settings), images.attach)
+        flows_of_runs = FlowService(
+            uow,
+            runtime,
+            runs,
+            actions,
+            audit,
+            telemetry,
+            lambda: FlowPolicy(runtime.settings.flows.operator.edit, runtime.settings.flows.operator.resume),
+        )
 
         workflows: Any = None
         if settings.runs_in_workflows:
@@ -457,7 +483,7 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
             settings=settings, engine=engine, uow=uow, queue=queue, bus=bus,
             limiter=limiter, telemetry=telemetry, audit=audit,
             logins=closing(Logins(settings.auth)), runtime=runtime, agents=agents,
-            threads=ThreadService(uow, runtime, storage, audit, telemetry, bus, artifacts), runs=runs, actions=actions, live=live, prompts=prompts, messages=messages,
+            threads=ThreadService(uow, runtime, storage, audit, telemetry, bus, artifacts), runs=runs, actions=actions, flows=flows_of_runs, live=live, prompts=prompts, messages=messages,
             images=images, speech=closing(HttpSpeech(settings.speech)),
             knowledge=knowledge, sources=documents_from, artifacts=artifacts,
             schedules=schedules,

@@ -48,6 +48,8 @@ class UnitOfWork(Protocol):
     runs: Repository[m.Run]
     approvals: Repository[m.Approval]
     tool_executions: Repository[m.ToolExecution]
+    flows: Repository[m.FlowRun]
+    flow_proposals: Repository[m.FlowProposal]
     outbox: Repository[m.OutboxMessage]
     api_keys: Repository[m.ApiKey]
     audit_logs: Repository[m.AuditLog]
@@ -376,6 +378,10 @@ class Exposure:
             self.seen = True
 
 
+class Waits(Exception):
+    """The other system needs something from the user before it does anything. The operation has not happened."""
+
+
 @dataclass
 class RunContext:
     """Everything a tool may know about the run it belongs to. Never visible to the model."""
@@ -401,6 +407,17 @@ class RunContext:
     lease: str | None = (
         None  # under which the run is executed; a process that lost it may not change anything
     )
+    flow: Mapping[str, str] | None = (
+        None  # the flow that an operator let go on in this run: id, name, call, request
+    )
+
+
+@dataclass(frozen=True)
+class FlowPolicy:
+    """How many operators it takes: off, one or two."""
+
+    edit: str = "one"
+    resume: str = "one"
 
 
 @dataclass(frozen=True)
@@ -502,6 +519,23 @@ class AgentRuntime(Protocol):
         ...
 
     async def delete_files(self, user_id: str) -> int: ...
+    def flow_about(self, name: str) -> dict[str, Any]:
+        """`engine`, and `editable`: the fields of its state that an operator may change. For one that is gone, none."""
+        ...
+
+    async def flow_state(self, flow: m.FlowRun) -> dict[str, Any]: ...
+    async def flow_history(self, flow: m.FlowRun, limit: int) -> list[dict[str, Any]]:
+        """Newest first: `at`, `next` (the steps that follow) and `state`."""
+        ...
+
+    async def flow_edit(self, flow: m.FlowRun, values: dict[str, Any], dry: bool = False) -> None:
+        """Raises ValidationFailed for fields and values that are not allowed, Conflict if other steps would follow."""
+        ...
+
+    async def forget_flows(self, flows: Sequence[m.FlowRun]) -> None:
+        """Delete what the engines keep of them."""
+        ...
+
     async def purge_files(self, before: datetime) -> int:
         """Delete files under /memories/ that nobody has changed since."""
         ...
@@ -558,6 +592,10 @@ class Telemetry(Protocol):
     def tool_finished(self, tool: str, outcome: str) -> None: ...
     def actions_open(self, count: int) -> None:
         """Calls to other systems that still have no confirmed outcome."""
+        ...
+
+    def flows_held(self, count: int) -> None:
+        """Flows that wait for an operator."""
         ...
 
     def job_handled(self, kind: str, outcome: str) -> None: ...

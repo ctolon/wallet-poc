@@ -7,15 +7,17 @@ import posixpath
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from pydantic import BaseModel, TypeAdapter
 from pydantic_ai import Agent
 from pydantic_ai.capabilities import AbstractCapability, CompactionThreshold, ToolSearch, Toolset
+from pydantic_ai.exceptions import ApprovalRequired
 from pydantic_ai.messages import ModelResponse, TextContent, ToolReturnPart, UserPromptPart
 from pydantic_ai.models import Model
 from pydantic_ai.output import ToolOutput
-from pydantic_ai.toolsets import FunctionToolset
+from pydantic_ai.toolsets import ApprovalRequiredToolset, FunctionToolset
 from pydantic_ai.workspaces import WorkspaceError
 from pydantic_ai_harness import FileSystem, Planning, ToolBudgets, WrapUpAtLimits
 from pydantic_ai_harness.compaction import ClearToolResults, CompactOnRequest, SummarizingCompaction
@@ -30,7 +32,7 @@ from wallet_assistant.agent_runtime.commands import refusal
 from wallet_assistant.agent_runtime.config import AgentConfig
 from wallet_assistant.agent_runtime.context import KNOWLEDGE, NOTES, ContextBuilder, Wanted
 from wallet_assistant.agent_runtime.extras import extras
-from wallet_assistant.agent_runtime.flows import FLOW, NOT_WITH_FLOW
+from wallet_assistant.agent_runtime.flows.base import FLOW, NOT_WITH_FLOW, begun
 from wallet_assistant.agent_runtime.guardrails import guardrails
 from wallet_assistant.agent_runtime.instructions import Instructions
 from wallet_assistant.agent_runtime.javascript import javascript
@@ -130,6 +132,25 @@ def reads_strangers(c: AgentConfig, approvals: Approvals) -> bool:
     )
 
 
+@dataclass
+class AskUnlessRefused(ApprovalRequiredToolset[Any]):
+    """Does not ask the user about a call that would be refused, because an earlier one with the same target is not settled."""
+
+    approvals: Approvals | None = None
+
+    async def call_tool(self, name: str, tool_args: dict[str, Any], ctx: Any, tool: Any) -> Any:
+        try:
+            return await super().call_tool(name, tool_args, ctx, tool)
+        except ApprovalRequired as e:  # from here, or from a tool that asks by itself
+            if (
+                e.metadata
+                or ctx.tool_call_approved
+                or not (self.approvals and await self.approvals.hopeless([("", name, tool_args)]))
+            ):
+                raise
+        return await self.wrapped.call_tool(name, tool_args, ctx, tool)
+
+
 class AskFirst(AbstractCapability[Any]):
     """Pauses the run for calls the user has to approve, whichever part of the agent offers the tool."""
 
@@ -147,10 +168,12 @@ class AskFirst(AbstractCapability[Any]):
     def get_wrapper_toolset(self, toolset: Any) -> Any:
         if self._ephemeral:  # nobody can approve later, so the model does not see these tools
             return toolset.filtered(lambda ctx, tool: not self._asks(tool.name, None, self._reads_strangers))
-        return toolset.approval_required(
+        return AskUnlessRefused(
+            toolset,
             lambda ctx, tool, args: (
                 self._asks(tool.name, args, ctx.deps.run.exposure.seen) or self._rules.asks(tool.name, args)
-            )
+            ),
+            self._approvals,
         )
 
     async def wrap_tool_execute(self, ctx: Any, *, call: Any, tool_def: Any, args: Any, handler: Any) -> Any:
@@ -551,6 +574,7 @@ class Harness:
             reading,
             changing,
             routed=routed,
+            goes_on=partial(begun, self.tools),
             main=main,
             machine=bool(self._machine(c)),
         )

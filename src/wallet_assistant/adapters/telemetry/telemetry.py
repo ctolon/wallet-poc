@@ -41,6 +41,9 @@ JOBS = Counter("agentburst_jobs_total", "Jobs taken from the queue", ["kind", "o
 OPEN_ACTIONS = Gauge(
     "agentburst_actions_open", "Calls without a confirmed outcome", multiprocess_mode="livemostrecent"
 )
+HELD_FLOWS = Gauge(
+    "agentburst_flows_held", "Flows that wait for an operator", multiprocess_mode="livemostrecent"
+)
 UNFINISHED_JOBS = Gauge(
     "agentburst_jobs_unfinished",
     "Jobs that wait for a worker or are being done",
@@ -173,6 +176,9 @@ class AppTelemetry:
 
     def tool_finished(self, tool: str, outcome: str) -> None:
         TOOLS.labels(tool, outcome).inc()
+
+    def flows_held(self, count: int) -> None:
+        HELD_FLOWS.set(count)
 
     def actions_open(self, count: int) -> None:
         OPEN_ACTIONS.set(count)

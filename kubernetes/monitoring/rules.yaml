@@ -11,11 +11,20 @@ spec:
           expr: max(agentburst_actions_open) > 0 or sum(increase(agentburst_actions_total{outcome="unknown"}[10m])) > 0
           labels: { severity: critical }
           annotations: { summary: "A call to another system has no confirmed result. List them with `wallet-assistant-admin actions` and close them with `settle`." }
+        - alert: FlowsHeld
+          expr: max(agentburst_flows_held) > 0
+          labels: { severity: critical }
+          annotations: { summary: "A graph flow needs an operator. List them with `wallet-assistant-admin flow-runs --status held`." }
         - alert: ServiceDown
           expr: up{job="wallet_assistant"} == 0 or absent(up{service="api"}) or absent(up{service="worker"})
           for: 1m
           labels: { severity: critical }
           annotations: { summary: "The API or worker is not reachable." }
+        - alert: SchedulerGone
+          expr: absent(agentburst_dependency_up)
+          for: 3m
+          labels: { severity: critical }
+          annotations: { summary: "No worker with the role `scheduler`: no job reaches the queue." }
         - alert: DependencyDown
           expr: min by (name) (agentburst_dependency_up) == 0
           for: 1m
@@ -31,6 +40,10 @@ spec:
           for: 5m
           labels: { severity: warning }
           annotations: { summary: "More than 2% of requests end in a server error." }
+        - alert: SignInsRefused
+          expr: sum by (method) (increase(agentburst_sign_ins_refused_total[10m])) > 100
+          labels: { severity: warning }
+          annotations: { summary: "Many wrong keys, tokens or passwords: somebody guesses, or a client has an old key." }
         - alert: RunsSlow
           expr: histogram_quantile(0.95, sum by (le) (rate(agentburst_run_seconds_bucket{status="succeeded"}[10m]))) > 60
           for: 10m

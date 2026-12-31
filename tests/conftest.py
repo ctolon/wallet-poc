@@ -83,6 +83,9 @@ async def database_url(request: pytest.FixtureRequest, tmp_path_factory: pytest.
     config.set_main_option("script_location", "src/wallet_assistant/migrations")
     config.attributes["url"] = url
     await asyncio.to_thread(command.upgrade, config, "head")
+    from wallet_assistant.adapters.persistence.flow_checkpoints import make_flow_tables
+
+    await make_flow_tables(Settings(_env_file=None, database={"url": url}))  # type: ignore[call-arg]
     yield url
     with psycopg.connect(postgres_server, autocommit=True) as c:
         c.execute(f"DROP DATABASE {name} WITH (FORCE)")
@@ -137,6 +140,7 @@ def make_settings(database_url: str, tmp_path_factory: pytest.TempPathFactory) -
                 "topic": topic,
                 "temporal_mode": "workflow",
             }
+            base["flows"] = {"experimental_temporal_workflow": True}
         for key, value in overrides.items():
             base[key] = {**base.get(key, {}), **value} if isinstance(value, dict) else value
         return Settings(_env_file=None, **base)  # type: ignore[call-arg]

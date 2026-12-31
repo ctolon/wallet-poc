@@ -101,8 +101,21 @@ approvals = _table(
 tool_executions = _table(
     "tool_executions", _text("run_id"), _text("user_id"), _text("tool"), _text("args_hash"), _text("status"),
     _secret("result", null=True), sa.Column("finished_at", TS),
+    _text("operation", null=True), _text("target_hash", null=True), _text("flow_id", null=True, index=True),
     sa.Index(None, "user_id", "created_at"), sa.Index(None, "run_id"),
     sa.Index("ix_tool_executions_open", "created_at", **_only(sa.text("status IN ('pending','unknown')"))),
+    sa.Index("ix_tool_executions_unresolved", "user_id", **_only(sa.text("status IN ('pending','unknown')"))),
+)  # fmt: skip
+
+flows = _table(
+    "flows", _text("user_id", index=True), _text("thread_id", sa.ForeignKey("threads.id", ondelete="CASCADE"), index=True), _text("run_id", index=True), _text("call"),
+    _text("name"), _text("engine"), _secret("data"), _text("status"), _text("reason", null=True), sa.Column("edits", sa.Integer, nullable=False),
+    sa.Column("updated_at", TS, nullable=False), sa.Column("finished_at", TS), sa.Index(None, "status", "created_at"),
+)  # fmt: skip
+
+flow_proposals = _table(
+    "flow_proposals", _text("flow_id", sa.ForeignKey("flows.id", ondelete="CASCADE"), index=True), _text("kind"), _secret("data"), _text("version"),
+    _text("proposed_by"), _text("status"), _text("decided_by", null=True), sa.Column("decided_at", TS),
 )  # fmt: skip
 
 outbox = _table("outbox", _text("kind"), _text("ref_id"), sa.Index(None, "created_at"))

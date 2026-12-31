@@ -69,3 +69,21 @@ class OutcomeUnknown(AgentburstError):
     """The call may or may not have been applied, for example after a timeout."""
 
     status, code = 503, "outcome_unknown"
+
+
+class ActionUnresolved(AgentburstError):
+    """An earlier operation with the same target has no confirmed result, so this one was not sent."""
+
+    status, code = 409, "action_unresolved"
+
+
+class ArgumentsChanged(AgentburstError):
+    """A step that ran again asks for something else than the first time. Nothing was sent."""
+
+    status, code = 409, "arguments_changed"
+
+
+class NeedsOperator(AgentburstError):
+    """A flow stopped, because code cannot tell what is right. An operator settles it and lets it go on."""
+
+    status, code = 409, "needs_operator"

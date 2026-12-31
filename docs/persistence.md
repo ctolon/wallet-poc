@@ -78,6 +78,7 @@ The files must be on a local disk that all processes of the machine see, such as
 | `runs` | One row per answer, with status, lease and usage | `input`, `output`, `system_prompt`, `request`, `client_headers`; `sources` with `knowledge.encrypt_passages` |
 | `approvals` | Calls that waited or wait for the user | `args`, `summary`, `message` |
 | `tool_executions` | The action ledger. Has no foreign key, so it outlives the conversation | `result` |
+| `flows`, `flow_proposals` | Graph flows: what was decided and answered, and what operators propose. See [graph-flows.md](graph-flows.md) | `data` |
 | `outbox`, `queue_jobs` | Jobs on their way; the second one is the queue `postgres` | |
 | `memories` | Notes of `save_memory` | `text` |
 | `memory_off` | Users who switched their memory off | |
@@ -97,7 +98,7 @@ The files must be on a local disk that all processes of the machine see, such as
 | `skills` | Skills of a source of type `postgres` | |
 | `run_events` | Events of the event bus `postgres` | the event |
 | `checkpoints` | Messages of the agent after every step | `content` |
-| `subagent_states` | Subagents that wait for an approval, and how far graph flows are | `content` |
+| `subagent_states` | Subagents that wait for an approval | `content` |
 | `agent_files` | Files of the agent, and its plan | `content` |
 
 Encryption is AES-256-GCM with `security.encryption_key`, or with keys that the application makes and a KMS locks: [how-to/keep-keys-in-a-kms.md](how-to/keep-keys-in-a-kms.md). Without a key the columns are stored as they are, which production refuses. Every value names its key, so it can be changed while the application runs: [how-to/change-the-encryption-key.md](how-to/change-the-encryption-key.md). Without the key nothing can be read, so back it up apart from the database. Not encrypted are the passages of documents, also where a run keeps them as the `sources` of its answer, unless [`knowledge.encrypt_passages`](how-to/encrypt-passages.md) is on.
@@ -144,6 +145,7 @@ flowchart LR
   af -- filesystem --> files["path/agents/<br/>the files as the agent sees them,<br/>and its plans"]
 ```
 
+- The state of flows written with LangGraph goes to the same kind of place, but never into the same tables or folder: the schema `langgraph` in PostgreSQL (`flows.checkpoint_schema`), the file `flows.db`, or the folder `flows`. LangGraph gives its tables fixed names, and this application has a table called `checkpoints` already.
 - Everything else, such as threads, runs, approvals and the ledger, stays in the database. To have that in a file too, use [SQLite](#everything-in-sqlite).
 - The folder of a user is the SHA-256 of their id: `printf ada | sha256sum`.
 - A file is written beside its target and then renamed, so a crash leaves the old one or the new one.
@@ -170,7 +172,7 @@ What an agent can remember, and which kind to choose, is in [memory.md](memory.m
 
 | What | How |
 |---|---|
-| One conversation | `DELETE /v1/threads/{id}`: runs, approvals, feedback, checkpoints, files, events, the sandbox |
+| One conversation | `DELETE /v1/threads/{id}`: runs, approvals, feedback, checkpoints, graph flows, files, events, the sandbox |
 | Old conversations | `retention.conversation_days`, counted from the last message; the periodic job `retention` deletes them |
 | Old notes, old files under `/memories/` | `retention.note_days` for each kind, `retention.memory_file_days`; the same job |
 | Everything about a user | `POST /v1/privacy/erase`; `POST /v1/privacy/export` first returns all of it as JSON |
@@ -179,6 +181,8 @@ What an agent can remember, and which kind to choose, is in [memory.md](memory.m
 | Images that no message has named | after 24 hours |
 | Webhook deliveries | after 30 days |
 
-The action ledger and the audit chain stay in every case. They record what was done in other systems, and the audit chain names users by a pseudonym. A conversation with an active run is not deleted; cancel the run first.
+`retention.flow_state_days` deletes graph flows that ended so long ago (90 days). One that waits for the user or for an operator stays.
+
+The action ledger and the audit chain stay in every case. An operation whose result is not known keeps its target locked for this user, also after the conversation is deleted. They record what was done in other systems, and the audit chain names users by a pseudonym. A conversation with an active run is not deleted; cancel the run first.
 
 `wallet-assistant-admin verify-audit` recalculates the hashes of the audit chain. Several chains and a copy elsewhere: [operations.md](operations.md#audit-trail).

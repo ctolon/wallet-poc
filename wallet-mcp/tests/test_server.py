@@ -39,7 +39,7 @@ async def test_without_a_known_user_nothing_is_said(as_user, name: str | None) -
 async def test_no_tool_takes_a_user() -> None:
     async with Client(server.mcp) as client:
         tools = await client.list_tools()
-    assert len(tools) == 8
+    assert len(tools) == 9
     assert not [t.name for t in tools for p in t.model_dump(by_alias=True)["inputSchema"].get("properties", {}) if "user" in p]
 
 
@@ -91,6 +91,9 @@ async def test_money_is_sent_once(as_user) -> None:
     assert Decimal((await call("get_balances"))[0]["available"]) == mine - Decimal("10.50")
     with pytest.raises(ToolError):
         await call("send_money", **{**order, "amount": "11"})
+    assert await call("get_transfer", reference=order["reference"]) == first
+    with pytest.raises(ToolError):
+        await call("get_transfer", reference="tr-nobody-knows")
     as_user("emma.wilson")
     assert Decimal((await call("get_balances"))[0]["available"]) == before + Decimal("10.50")
     assert (await call("list_transactions", days=1, category="transfer"))["transactions"][0]["note"] == "Lunch"

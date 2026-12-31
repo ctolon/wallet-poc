@@ -134,6 +134,9 @@ storage: # Ceph, through its S3 interface. The one in docker-compose.yml is a de
 
 # Which tools ask the user before they run. The exact name wins, then the first pattern that fits; what no rule names asks when it
 # changes something. More: docs/security.md
+flows: # a transfer nobody knows the result of waits for an operator: docs/how-to/resume-a-held-flow.md
+  operator: { edit: two, resume: two } # one person proposes, another one approves
+
 hitl:
   tools:
     "mcp:wallet/freeze_card": { required: true, decisions: [approve, reject], expires_in_seconds: 600 }
@@ -226,7 +229,10 @@ a2a:
 mcp_servers:
   wallet:
     url: http://wallet-mcp:8100/mcp
-    tools: [get_profile, get_balances, get_cards, list_transactions, get_spending_summary, freeze_card, check_transfer, send_money]
+    tools: [get_profile, get_balances, get_cards, list_transactions, get_spending_summary, freeze_card, check_transfer, send_money, get_transfer]
+    actions: # while the result of one is not known, no other one with the same target is sent: docs/how-to/add-an-mcp-server.md
+      send_money: { target: [to], key: reference, key_prefix: tr-, lookup: get_transfer, errors_are_final: true }
+      freeze_card: { target: [last_four], errors_are_final: true }
     forward_headers: [x-wallet-user]
     timeout: 20
 

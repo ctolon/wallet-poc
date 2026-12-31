@@ -267,6 +267,92 @@ class Listing[T](BaseModel):
     data: list[T]
 
 
+FlowStatus = Literal["running", "waiting", "held", "completed", "failed", "cancelled"]
+
+
+class FlowOut(BaseModel):
+    id: str
+    name: str
+    engine: str
+    status: FlowStatus = Field(description="`waiting`: for the user. `held`: for an operator")
+    reason: str | None = Field(
+        description="Why it is held: outcome_unknown, arguments_changed, action_unresolved or run_failed"
+    )
+    thread_id: str
+    run_id: str = Field(description="The newest run that worked on it")
+    created_at: datetime
+    updated_at: datetime
+    finished_at: datetime | None
+
+
+class FlowStep(BaseModel):
+    step: str
+    at: datetime
+
+
+class FlowAction(BaseModel):
+    call: str
+    tool: str
+    status: str = Field(description="`pending` and `unknown` have to be settled before the flow goes on")
+    result: dict[str, Any] | None
+    created_at: datetime
+    changed: bool = Field(description="The step asked for something else when it ran again")
+
+
+class FlowUnresolved(BaseModel):
+    call: str
+    tool: str
+    why: str
+
+
+class FlowProposalOut(BaseModel):
+    id: str
+    flow_id: str
+    kind: Literal["edit", "resume"]
+    data: dict[str, Any]
+    status: Literal["pending", "approved", "rejected"]
+    created_at: datetime
+
+
+class FlowDetail(FlowOut):
+    steps: list[FlowStep]
+    state: dict[str, Any] = Field(default={}, description="Personal data is masked")
+    editable: list[str] = []
+    actions: list[FlowAction] = []
+    unresolved: list[FlowUnresolved] = Field(default=[], description="What keeps the flow from going on")
+    warnings: list[str] = Field(default=[], description="What was done already")
+    proposals: list[FlowProposalOut] = []
+
+
+class FlowHistoryEntry(BaseModel):
+    at: datetime
+    next: list[str]
+    state: dict[str, Any] = {}
+
+
+class FlowReason(Body):
+    reason: str = Field(min_length=1, max_length=2000, description="For the audit log")
+
+
+class FlowEdit(FlowReason):
+    values: dict[str, Any] = Field(min_length=1)
+
+
+class FlowSettle(Body):
+    status: Literal["succeeded", "failed", "accept"]
+    note: str = Field(
+        min_length=1, max_length=2000, description="How you know, such as the reference in the other system"
+    )
+    result: dict[str, Any] | None = Field(
+        default=None, description="What the other system would have answered. The step goes on with it"
+    )
+
+
+class FlowChanged(BaseModel):
+    run_id: str | None = Field(default=None, description="The run in which it goes on")
+    proposal: FlowProposalOut | None = Field(default=None, description="Waits for a second person")
+
+
 class RunError(BaseModel):
     code: str
     message: str

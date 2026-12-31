@@ -11,7 +11,7 @@ def register(tools: Registry, box: Toolbox) -> None:
     messenger: Messenger = MockMessenger()
 
     # What the user is asked to approve must be exactly what is sent, so every argument is a tool parameter.
-    @tools.add(writes=True)
+    @tools.add(writes=True, target=("to",))
     async def send_message(ctx: Context, to: str, text: str) -> str:
         """Send a message to somebody on the user's behalf.
 

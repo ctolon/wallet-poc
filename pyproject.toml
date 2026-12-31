@@ -20,7 +20,9 @@ dependencies = [
   "pydantic-settings[yaml]>=2.16,<3",
   "sqlalchemy[asyncio]>=2.1.10,<2.2",
   "alembic>=1.20,<2",
-  "psycopg[binary]>=3.3.11,<4",
+  "psycopg[binary,pool]>=3.3.11,<4",
+  "langgraph>=1.3.6,<2",
+  "langgraph-checkpoint-postgres>=3.3.1,<4",
   "redis>=8.2,<9",
   "pyjwt[crypto]>=2.15,<3",
   "cryptography>=45",
@@ -34,7 +36,7 @@ dependencies = [
 [project.optional-dependencies]
 granian = ["granian>=3,<4"]
 chat = ["textual>=8.2,<9"]
-sqlite = ["sqlite-vec>=0.1.9", "aiosqlite>=0.21"]
+sqlite = ["sqlite-vec>=0.1.9", "aiosqlite>=0.21", "langgraph-checkpoint-sqlite>=3"]
 nats = ["nats-py>=2.17"]
 kafka = ["aiokafka>=0.15"]
 rabbitmq = ["aio-pika>=10.2"]
@@ -136,10 +138,16 @@ layers = ["wallet_assistant.bootstrap", "wallet_assistant.application", "wallet_
 name = "Application does not know adapters or frameworks"
 type = "forbidden"
 source_modules = ["wallet_assistant.application", "wallet_assistant.domain"]
-forbidden_modules = ["wallet_assistant.adapters", "wallet_assistant.api", "wallet_assistant.worker", "wallet_assistant.agent_runtime", "fastapi", "sqlalchemy", "pydantic_ai", "pydantic_ai_harness"]
+forbidden_modules = ["wallet_assistant.adapters", "wallet_assistant.api", "wallet_assistant.worker", "wallet_assistant.agent_runtime", "fastapi", "sqlalchemy", "pydantic_ai", "pydantic_ai_harness", "langgraph"]
 [[tool.importlinter.contracts]]
 name = "Only agent_runtime touches the harness"
 type = "forbidden"
 source_modules = ["wallet_assistant.api", "wallet_assistant.worker", "wallet_assistant.adapters", "wallet_assistant.config"]
 forbidden_modules = ["pydantic_ai_harness"]
+allow_indirect_imports = true
+[[tool.importlinter.contracts]]
+name = "Steps of a flow reach other systems only through tools"
+type = "forbidden"
+source_modules = ["wallet_assistant.agent_runtime.flows.own"]
+forbidden_modules = ["wallet_assistant.adapters", "openai", "anthropic", "pydantic_ai", "langchain", "langchain_openai", "deepagents", "httpx", "httpx2", "requests", "aiohttp", "sqlalchemy", "psycopg", "redis", "boto3"]
 allow_indirect_imports = true

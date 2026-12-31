@@ -18,6 +18,7 @@ from wallet_assistant.adapters.files import TEMPORARY, write_file
 from wallet_assistant.adapters.persistence.agent_folder import SEALED, AgentFolder
 from wallet_assistant.adapters.persistence.crypto import Cipher
 from wallet_assistant.adapters.persistence.dialect import beside, is_sqlite, make_engine
+from wallet_assistant.adapters.persistence.flow_checkpoints import rotate_flows
 from wallet_assistant.adapters.persistence.tables import STATE_FILE, STATE_TABLES, artifacts, files, metadata
 from wallet_assistant.config.settings import Settings
 from wallet_assistant.domain.errors import NotFound
@@ -56,6 +57,8 @@ async def rotate(
         yield "files of agents", await asyncio.to_thread(_files, root / "agents", _agent_file(cipher))
     if s.persistence.checkpoints == "filesystem":
         yield "steps of conversations", await asyncio.to_thread(_files, root / "checkpoints", _step(cipher))
+    async for name, done in rotate_flows(s, cipher):
+        yield name, done
 
 
 async def _column(

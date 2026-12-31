@@ -112,6 +112,8 @@ def register(tools: Registry, box: Toolbox) -> None:
 - **Pass `key` on** as the idempotency key of the other system. If it has none, store the key with the record you create.
 - **`ActionFailed`** says that the other system refused and nothing happened. Any other exception counts as "outcome unknown", and the call is not repeated.
 - **`lookup`** finds the result of a call whose answer got lost. Without it, such a call stays open until somebody runs `wallet-assistant-admin settle`.
+- **`target`** in `@tools.add(writes=True, target=("to",))` names the arguments that say whom or what the call is aimed at. While the result of a call is not known, no other one with the same target is sent. Never name an amount or a text there: the model may write them differently the second time. If a user can name the same thing in two ways, give a function that finds its lasting id: `target=lambda ctx, args: find_account(args["to"])`. Without `target` the whole tool waits.
+- **`operation`** joins tools that do the same in different ways, such as `operation="payment"`, so that one waits for the other.
 
 For a system of some size, put the client into `adapters/` behind a `Protocol` of its own, as `Messenger` and `adapters/demo/messenger.py` do. The tool then stays short, and a test can pass something else.
 

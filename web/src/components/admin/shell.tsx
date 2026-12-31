@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, Bot, ChartColumn, KeyRound, LogOut, MessageCircleWarning, ScrollText, Settings2, Webhook } from "lucide-react";
+import { BookOpen, Bot, ChartColumn, KeyRound, LogOut, MessageCircleWarning, ScrollText, Settings2, Webhook, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { usePathname } from "next/navigation";
@@ -14,6 +14,7 @@ const LINKS = [
   ["/admin", "Usage", ChartColumn],
   ["/admin/feedback", "Feedback", MessageCircleWarning],
   ["/admin/assistants", "Assistants", Bot],
+  ["/admin/flows", "Flows", Workflow],
   ["/admin/knowledge", "Knowledge bases", BookOpen],
   ["/admin/audit", "Audit log", ScrollText],
   ["/admin/keys", "API keys", KeyRound],
@@ -25,7 +26,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const path = usePathname();
   const logout = useLogout("/api/staff-session");
   const info = useQuery({ queryKey: ["staff", "features"], queryFn: () => staff<FeatureInfo>("admin/features") });
-  const links = LINKS.filter(([href]) => href !== "/admin/knowledge" || info.data?.features.rag);
+  const links = LINKS.filter(([href]) => (href !== "/admin/knowledge" || info.data?.features.rag) && (href !== "/admin/flows" || info.data?.features.graph_flows));
   return (
     <div className="flex min-h-dvh flex-col md:flex-row">
       <aside className="border-b bg-panel md:sticky md:top-0 md:h-dvh md:w-60 md:shrink-0 md:overflow-y-auto md:border-r md:border-b-0">

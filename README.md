@@ -61,7 +61,7 @@ The adapters nobody uses now (Milvus, Qdrant, MongoDB, Kafka, NATS, Vault and th
 
 ## The wallet server
 
-`wallet-mcp/server.py` reads `wallet-mcp/data/users.json`: `emma.wilson`, `liam.carter`, `sofia.rossi` and `noah.bennett`. Dates count back from today. Its tools are `get_profile`, `get_balances`, `get_cards`, `list_transactions`, `get_spending_summary`, `freeze_card`, `check_transfer` and `send_money`; transfers and frozen cards are forgotten when the server restarts. For another person add them to that file and to `web/src/lib/demo-users.json`.
+`wallet-mcp/server.py` reads `wallet-mcp/data/users.json`: `emma.wilson`, `liam.carter`, `sofia.rossi` and `noah.bennett`. Dates count back from today. Its tools are `get_profile`, `get_balances`, `get_cards`, `list_transactions`, `get_spending_summary`, `freeze_card`, `check_transfer`, `send_money` and `get_transfer`; transfers and frozen cards are forgotten when the server restarts. For another person add them to that file and to `web/src/lib/demo-users.json`.
 
 To connect a real wallet, name its MCP server in `mcp_servers.wallet`. A header alone proves nothing, so that server has to be out of reach for everyone but the assistant, or get a token instead: [docs/how-to/connect-accounts-of-users.md](docs/how-to/connect-accounts-of-users.md).
 
@@ -79,8 +79,8 @@ flowchart LR
   approve -- yes --> send[Send, once]
 ```
 
-- `transfer_money` (`flows/own/transfer.py`): the reference of a transfer is chosen before the user is asked and stays with it. When a process dies while it sends, the next one uses the same reference, and the wallet does not send twice.
-- `spending_report` (`flows/own/spending_report.py`): totals, categories compared with the period before, payments that were charged twice or declined. The numbers are computed in code; the model only writes the sentences at the top. The user downloads a Markdown and a CSV file below the conversation.
+- `transfer_money` (`flows/own/transfer.py`, written with LangGraph): the application gives each transfer a reference of its own, which stays the same when a step runs again. If the answer of the wallet is lost, `get_transfer` asks for that reference. If the wallet does not know it either, nothing is sent again: the flow is held, and no other transfer to the same person leaves this user's wallet until an operator has [settled it](docs/how-to/resume-a-held-flow.md). To let it go on takes two operators (`flows.operator`).
+- `spending_report` (`flows/own/spending_report.py`, written with pydantic-graph): totals, categories compared with the period before, payments that were charged twice or declined. The numbers are computed in code; the model only writes the sentences at the top. The user downloads a Markdown and a CSV file below the conversation.
 
 An installation that already has its assistant does not get the new tools by itself: `agents.seed` only counts for a new one. Add `transfer_money` and `spending_report` to its tools in the admin console, and switch on files and results for the report.
 
@@ -177,7 +177,7 @@ All of them in one drawing, with ports, numbers, settings and what happens when 
 
 - **Runs.** `invoke` and `stream` run in the API process, `runs` goes through the queue to a worker; with Temporal in `steps` all three do. When a process dies, another worker continues from the checkpoint. A client that lost its connection continues with `GET /v1/runs/{id}/events` and `Last-Event-ID`.
 - **Approval.** Every tool that changes something asks the user first. An approval works once, expires, and is tied to the arguments.
-- **Action ledger.** A call that changes something is written down first and carries an idempotency key. A call whose answer was lost is not repeated; its result is looked up. If that fails too, `wallet-assistant-admin actions` lists it and `wallet-assistant-admin settle` closes it.
+- **Action ledger.** A call that changes something is written down first and carries an idempotency key. A call whose answer was lost is not repeated, and neither is another one with the same target; its result is looked up. If that fails too, `wallet-assistant-admin actions` lists it and `wallet-assistant-admin settle` closes it.
 - **Personal data.** E-mail addresses, phone numbers, IBANs, card numbers and Turkish identity numbers reach an external model as `<EMAIL_1>` and so on. Detection works by pattern; names and places need [Presidio](docs/how-to/mask-names.md). Conversations, approvals, notes and checkpoints are encrypted in the database, uploaded files before they are stored; passages are **not**, unless you [switch it on](docs/how-to/encrypt-passages.md), and vectors never are.
 - **Images and speech.** Off by default: `features.images`, `features.speech`, [guide](docs/how-to/add-images-and-speech.md).
 - **From other programs.** Claude Code, Codex, OpenCode, Pi and LiteLLM: [docs/clients.md](docs/clients.md).

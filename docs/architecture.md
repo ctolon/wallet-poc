@@ -193,6 +193,7 @@ sequenceDiagram
 
 - An approval holds the hash of the arguments. It fits this call only, once, until it expires.
 - The ledger entry (table `tool_executions`) is written **before** the call leaves. After a crash the entry says what was under way.
+- While the outcome of a call is not known, **no other call of this user with the same target is sent**, from whichever run, conversation or agent. The target is whom or what the call is aimed at; another amount or text makes no difference. The user is not even asked. A tool that names no `target` waits as a whole. To wait can be made up for, to pay twice mostly cannot.
 - An unknown outcome is never repeated. The job `reconciliation` looks it up again; what stays open is listed by `wallet-assistant-admin actions` and closed with `wallet-assistant-admin settle`.
 - A resume must decide every pending approval, each exactly once.
 

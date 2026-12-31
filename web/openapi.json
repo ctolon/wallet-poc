@@ -1601,6 +1601,498 @@
     }
    }
   },
+  "/v1/flows": {
+   "get": {
+    "tags": [
+     "flows"
+    ],
+    "summary": "List Flows",
+    "description": "Newest first. Without the scope `flows:read`, those of the user.",
+    "operationId": "list_flows_v1_flows_get",
+    "parameters": [
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "running",
+          "waiting",
+          "held",
+          "completed",
+          "failed",
+          "cancelled"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Status"
+      }
+     },
+     {
+      "name": "thread_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Thread Id"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "minimum": 1,
+       "default": 20,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Cursor"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_FlowOut_"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/flows/{flow_id}": {
+   "get": {
+    "tags": [
+     "flows"
+    ],
+    "summary": "Get Flow",
+    "description": "The user sees which steps are done. With the scope `flows:read` also the state, masked, and what keeps the flow from going on; that is written to the audit log.",
+    "operationId": "get_flow_v1_flows__flow_id__get",
+    "parameters": [
+     {
+      "name": "flow_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Flow Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FlowDetail"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/flows/{flow_id}/history": {
+   "get": {
+    "tags": [
+     "flows"
+    ],
+    "summary": "Flow History",
+    "description": "The state after every step, newest first. A flow written with pydantic-graph has only the newest one.",
+    "operationId": "flow_history_v1_flows__flow_id__history_get",
+    "parameters": [
+     {
+      "name": "flow_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Flow Id"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "minimum": 1,
+       "default": 50,
+       "title": "Limit"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Listing_FlowHistoryEntry_"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/flows/{flow_id}/edit": {
+   "post": {
+    "tags": [
+     "flows"
+    ],
+    "summary": "Edit Flow",
+    "description": "Correct fields that the flow names in `editable`. What the user has approved is asked again. With `flows.operator.edit: two` this is a proposal.",
+    "operationId": "edit_flow_v1_flows__flow_id__edit_post",
+    "parameters": [
+     {
+      "name": "flow_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Flow Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FlowEdit"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FlowChanged"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/flows/{flow_id}/resume": {
+   "post": {
+    "tags": [
+     "flows"
+    ],
+    "summary": "Resume Flow",
+    "description": "Let it go on from its last saved step, in a new run of the same conversation. 409 while the result of a call is not settled.",
+    "operationId": "resume_flow_v1_flows__flow_id__resume_post",
+    "parameters": [
+     {
+      "name": "flow_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Flow Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FlowReason"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FlowChanged"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/flows/{flow_id}/close": {
+   "post": {
+    "tags": [
+     "flows"
+    ],
+    "summary": "Close Flow",
+    "description": "Give it up. Nothing that was done is taken back.",
+    "operationId": "close_flow_v1_flows__flow_id__close_post",
+    "parameters": [
+     {
+      "name": "flow_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Flow Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FlowReason"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/flows/{flow_id}/actions/{call}/settle": {
+   "post": {
+    "tags": [
+     "flows"
+    ],
+    "summary": "Settle Action",
+    "description": "Record what became of a call, after asking the other system. `accept`: the first result counts, although the step asked for something else the second time.",
+    "operationId": "settle_action_v1_flows__flow_id__actions__call__settle_post",
+    "parameters": [
+     {
+      "name": "flow_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Flow Id"
+      }
+     },
+     {
+      "name": "call",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Call"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FlowSettle"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/flows/proposals/{proposal_id}/approve": {
+   "post": {
+    "tags": [
+     "flows"
+    ],
+    "summary": "Approve Proposal",
+    "description": "Somebody else than who proposed it. 409 when the flow has changed since.",
+    "operationId": "approve_proposal_v1_flows_proposals__proposal_id__approve_post",
+    "parameters": [
+     {
+      "name": "proposal_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Proposal Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FlowChanged"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/flows/proposals/{proposal_id}/reject": {
+   "post": {
+    "tags": [
+     "flows"
+    ],
+    "summary": "Reject Proposal",
+    "operationId": "reject_proposal_v1_flows_proposals__proposal_id__reject_post",
+    "parameters": [
+     {
+      "name": "proposal_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Proposal Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FlowChanged"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/v1/admin/api-keys": {
    "post": {
     "tags": [
@@ -6766,6 +7258,513 @@
     "title": "FileSource",
     "description": "Bytes already at the provider, named by a handle the provider issued: an\nOpenAI or Anthropic file id, a Gemini file URI, a storage URL only that\nprovider can read. No bytes travel and nothing is fetched. Only the\nprovider that minted the handle can resolve it; a peer that cannot drops\nthe part as it drops any part it cannot use."
    },
+   "FlowAction": {
+    "properties": {
+     "call": {
+      "type": "string",
+      "title": "Call"
+     },
+     "tool": {
+      "type": "string",
+      "title": "Tool"
+     },
+     "status": {
+      "type": "string",
+      "title": "Status",
+      "description": "`pending` and `unknown` have to be settled before the flow goes on"
+     },
+     "result": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Result"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "changed": {
+      "type": "boolean",
+      "title": "Changed",
+      "description": "The step asked for something else when it ran again"
+     }
+    },
+    "type": "object",
+    "required": [
+     "call",
+     "tool",
+     "status",
+     "result",
+     "created_at",
+     "changed"
+    ],
+    "title": "FlowAction"
+   },
+   "FlowChanged": {
+    "properties": {
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Id",
+      "description": "The run in which it goes on"
+     },
+     "proposal": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FlowProposalOut"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Waits for a second person"
+     }
+    },
+    "type": "object",
+    "title": "FlowChanged"
+   },
+   "FlowDetail": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "engine": {
+      "type": "string",
+      "title": "Engine"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "running",
+       "waiting",
+       "held",
+       "completed",
+       "failed",
+       "cancelled"
+      ],
+      "title": "Status",
+      "description": "`waiting`: for the user. `held`: for an operator"
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reason",
+      "description": "Why it is held: outcome_unknown, arguments_changed, action_unresolved or run_failed"
+     },
+     "thread_id": {
+      "type": "string",
+      "title": "Thread Id"
+     },
+     "run_id": {
+      "type": "string",
+      "title": "Run Id",
+      "description": "The newest run that worked on it"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     },
+     "finished_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Finished At"
+     },
+     "steps": {
+      "items": {
+       "$ref": "#/components/schemas/FlowStep"
+      },
+      "type": "array",
+      "title": "Steps"
+     },
+     "state": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "State",
+      "description": "Personal data is masked",
+      "default": {}
+     },
+     "editable": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Editable",
+      "default": []
+     },
+     "actions": {
+      "items": {
+       "$ref": "#/components/schemas/FlowAction"
+      },
+      "type": "array",
+      "title": "Actions",
+      "default": []
+     },
+     "unresolved": {
+      "items": {
+       "$ref": "#/components/schemas/FlowUnresolved"
+      },
+      "type": "array",
+      "title": "Unresolved",
+      "description": "What keeps the flow from going on",
+      "default": []
+     },
+     "warnings": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Warnings",
+      "description": "What was done already",
+      "default": []
+     },
+     "proposals": {
+      "items": {
+       "$ref": "#/components/schemas/FlowProposalOut"
+      },
+      "type": "array",
+      "title": "Proposals",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "engine",
+     "status",
+     "reason",
+     "thread_id",
+     "run_id",
+     "created_at",
+     "updated_at",
+     "finished_at",
+     "steps"
+    ],
+    "title": "FlowDetail"
+   },
+   "FlowEdit": {
+    "properties": {
+     "reason": {
+      "type": "string",
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Reason",
+      "description": "For the audit log"
+     },
+     "values": {
+      "additionalProperties": true,
+      "type": "object",
+      "minProperties": 1,
+      "title": "Values"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "reason",
+     "values"
+    ],
+    "title": "FlowEdit"
+   },
+   "FlowHistoryEntry": {
+    "properties": {
+     "at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "At"
+     },
+     "next": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Next"
+     },
+     "state": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "State",
+      "default": {}
+     }
+    },
+    "type": "object",
+    "required": [
+     "at",
+     "next"
+    ],
+    "title": "FlowHistoryEntry"
+   },
+   "FlowOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "engine": {
+      "type": "string",
+      "title": "Engine"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "running",
+       "waiting",
+       "held",
+       "completed",
+       "failed",
+       "cancelled"
+      ],
+      "title": "Status",
+      "description": "`waiting`: for the user. `held`: for an operator"
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reason",
+      "description": "Why it is held: outcome_unknown, arguments_changed, action_unresolved or run_failed"
+     },
+     "thread_id": {
+      "type": "string",
+      "title": "Thread Id"
+     },
+     "run_id": {
+      "type": "string",
+      "title": "Run Id",
+      "description": "The newest run that worked on it"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     },
+     "finished_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Finished At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "engine",
+     "status",
+     "reason",
+     "thread_id",
+     "run_id",
+     "created_at",
+     "updated_at",
+     "finished_at"
+    ],
+    "title": "FlowOut"
+   },
+   "FlowProposalOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "flow_id": {
+      "type": "string",
+      "title": "Flow Id"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "edit",
+       "resume"
+      ],
+      "title": "Kind"
+     },
+     "data": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Data"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "pending",
+       "approved",
+       "rejected"
+      ],
+      "title": "Status"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "flow_id",
+     "kind",
+     "data",
+     "status",
+     "created_at"
+    ],
+    "title": "FlowProposalOut"
+   },
+   "FlowReason": {
+    "properties": {
+     "reason": {
+      "type": "string",
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Reason",
+      "description": "For the audit log"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "reason"
+    ],
+    "title": "FlowReason"
+   },
+   "FlowSettle": {
+    "properties": {
+     "status": {
+      "type": "string",
+      "enum": [
+       "succeeded",
+       "failed",
+       "accept"
+      ],
+      "title": "Status"
+     },
+     "note": {
+      "type": "string",
+      "maxLength": 2000,
+      "minLength": 1,
+      "title": "Note",
+      "description": "How you know, such as the reference in the other system"
+     },
+     "result": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Result",
+      "description": "What the other system would have answered. The step goes on with it"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "status",
+     "note"
+    ],
+    "title": "FlowSettle"
+   },
+   "FlowStep": {
+    "properties": {
+     "step": {
+      "type": "string",
+      "title": "Step"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "step",
+     "at"
+    ],
+    "title": "FlowStep"
+   },
+   "FlowUnresolved": {
+    "properties": {
+     "call": {
+      "type": "string",
+      "title": "Call"
+     },
+     "tool": {
+      "type": "string",
+      "title": "Tool"
+     },
+     "why": {
+      "type": "string",
+      "title": "Why"
+     }
+    },
+    "type": "object",
+    "required": [
+     "call",
+     "tool",
+     "why"
+    ],
+    "title": "FlowUnresolved"
+   },
    "FunctionCall": {
     "properties": {
      "name": {
@@ -7187,6 +8186,22 @@
      "data"
     ],
     "title": "Listing[AgentVersionOut]"
+   },
+   "Listing_FlowHistoryEntry_": {
+    "properties": {
+     "data": {
+      "items": {
+       "$ref": "#/components/schemas/FlowHistoryEntry"
+      },
+      "type": "array",
+      "title": "Data"
+     }
+    },
+    "type": "object",
+    "required": [
+     "data"
+    ],
+    "title": "Listing[FlowHistoryEntry]"
    },
    "Listing_MemoryOut_": {
     "properties": {
@@ -7705,6 +8720,35 @@
      "next_cursor"
     ],
     "title": "Page[FeedbackOut]"
+   },
+   "Page_FlowOut_": {
+    "properties": {
+     "data": {
+      "items": {
+       "$ref": "#/components/schemas/FlowOut"
+      },
+      "type": "array",
+      "title": "Data"
+     },
+     "next_cursor": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next Cursor",
+      "description": "Pass as `cursor` for the next page; null on the last one"
+     }
+    },
+    "type": "object",
+    "required": [
+     "data",
+     "next_cursor"
+    ],
+    "title": "Page[FlowOut]"
    },
    "Page_KnowledgeBaseOut_": {
     "properties": {

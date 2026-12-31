@@ -1,15 +1,18 @@
-"""Operator commands: `wallet-assistant-admin migrate | wait | seed | create-key | ensure-key | rotate-key | keys | verify-audit | actions | settle | skills | dry-run | chat | openapi | eval`."""
+"""Operator commands: `wallet-assistant-admin migrate | wait | seed | create-key | ensure-key | rotate-key | keys | verify-audit | actions | settle | flows | flow-runs | flow-run | skills | dry-run | chat | openapi | eval`."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import getpass
 import json
 import os
 import sys
 import time
 from pathlib import Path
 from typing import Any
+
+from pydantic import SecretStr
 
 from wallet_assistant.config import Settings, get_settings
 from wallet_assistant.domain.models import Principal, Scope
@@ -91,7 +94,12 @@ async def migrate(url: str | None = None) -> None:
     from wallet_assistant.adapters.persistence.dialect import beside, is_sqlite, make_engine
     from wallet_assistant.adapters.secrets.providers import resolve_secrets
 
-    url = url or (await resolve_secrets(get_settings())).database.url.get_secret_value()
+    settings = await resolve_secrets(get_settings())
+    if url:
+        settings = settings.model_copy(
+            update={"database": settings.database.model_copy(update={"url": SecretStr(url)})}
+        )
+    url = settings.database.url.get_secret_value()
     if is_sqlite(
         url
     ):  # made as the code says it is; there is no upgrade, so start a new file when the tables change
@@ -105,6 +113,9 @@ async def migrate(url: str | None = None) -> None:
     config.set_main_option("script_location", str(Path(__file__).parent / "migrations"))
     config.attributes["url"] = url
     await asyncio.to_thread(command.upgrade, config, "head")
+    from wallet_assistant.adapters.persistence.flow_checkpoints import make_flow_tables
+
+    await make_flow_tables(settings)
 
 
 async def new_migration(message: str) -> None:
@@ -130,10 +141,13 @@ async def wait(seconds: float) -> None:
     """Until the schema this version needs exists, so that new pods never meet an old one."""
     import psycopg
     from alembic.script import ScriptDirectory
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+    from psycopg import sql
 
     from wallet_assistant.adapters.secrets.providers import resolve_secrets
 
-    url = (await resolve_secrets(get_settings())).database.url.get_secret_value()
+    settings = await resolve_secrets(get_settings())
+    url = settings.database.url.get_secret_value()
     if url.startswith("sqlite:"):
         return
     scripts = ScriptDirectory(str(Path(__file__).parent / "migrations"))
@@ -145,6 +159,16 @@ async def wait(seconds: float) -> None:
             row = await (await db.execute("SELECT version_num FROM alembic_version")).fetchone()
             if row is None or row[0] in older:
                 return "the schema is not up to date"
+            if settings.persistence.checkpoints == "database":
+                row = await (
+                    await db.execute(
+                        sql.SQL("SELECT max(v) FROM {}.checkpoint_migrations").format(
+                            sql.Identifier(settings.flows.checkpoint_schema)
+                        )
+                    )
+                ).fetchone()
+                if row is None or row[0] is None or row[0] < len(AsyncPostgresSaver.MIGRATIONS) - 1:
+                    return "the tables of flows are not up to date"
         return None
 
     said, end = None, time.monotonic() + seconds
@@ -220,8 +244,6 @@ async def stored_skills(folder: Path | None, delete: str | None) -> None:
 
 async def live_config(rollback: int | None) -> None:
     """Works on the store itself, so also when the application does not start any more."""
-    import json
-
     from wallet_assistant.adapters.live_store import live_store
     from wallet_assistant.bootstrap import build
     from wallet_assistant.domain.models import LiveVersion
@@ -325,8 +347,6 @@ async def verify_audit() -> None:
 
 async def mcp_tools(name: str, token: str | None) -> None:
     """Only the allowed tools, or all of them while `tools` is empty."""
-    from pydantic import SecretStr
-
     from wallet_assistant.adapters.mcp.client import McpServers
 
     servers = get_settings().mcp_servers
@@ -370,12 +390,58 @@ async def drawings(name: str | None) -> None:
         print(f"%% {flow}\n{flows[flow]}")
 
 
-async def settle(key: str, status: str, note: str) -> None:
+async def settle(key: str, status: str, note: str, result: str | None) -> None:
     from wallet_assistant.bootstrap import build
 
     async with build(local(), single_process=True) as c:
-        await c.actions.settle(key, status, note)
+        await c.actions.settle(key, status, note, json.loads(result) if result else None)
         print(f"{key} is now {status}")
+
+
+async def flow_runs(status: str | None) -> None:
+    from wallet_assistant.bootstrap import build
+
+    async with build(local(), single_process=True) as c:
+        after = None
+        while rows := await c.flows.find(
+            Principal("cli", "cli", frozenset({Scope.ADMIN})),
+            100,
+            after,
+            **({"status": status} if status else {}),
+        ):
+            for x in rows:
+                print(f"{x.id}  {x.status:<9}  {x.updated_at:%Y-%m-%d %H:%M}  {x.name}  {x.reason or ''}")
+            after = (rows[-1].created_at, rows[-1].id)
+
+
+async def flow_run(a: argparse.Namespace) -> None:
+    """What an operator does with one flow. The same rules hold as over the API, also those about a second person."""
+    from wallet_assistant.bootstrap import build
+    from wallet_assistant.domain.errors import AgentburstError
+
+    who = Principal(f"cli:{a.by}", "cli", frozenset({Scope.ADMIN}))
+    async with build(local(mcp=a.action in ("show", "history", "edit", "approve")), single_process=True) as c:
+        try:
+            match a.action:
+                case "show":
+                    out: Any = await c.flows.show(who, a.id)
+                case "history":
+                    out = await c.flows.history(who, a.id, 100)
+                case "edit":
+                    out = await c.flows.edit(who, a.id, json.loads(a.values), a.reason)
+                case "resume":
+                    out = await c.flows.resume(who, a.id, a.reason)
+                case "settle":
+                    out = await c.flows.settle(
+                        who, a.id, a.call, a.result, a.note, json.loads(a.value) if a.value else None
+                    )
+                case "close":
+                    out = await c.flows.close(who, a.id, a.reason)
+                case _:
+                    out = await c.flows.decide(who, a.id, a.action == "approve")
+        except AgentburstError as e:
+            sys.exit(f"{e.message} {json.dumps(e.extra, default=str) if e.extra else ''}".strip())
+    print(json.dumps(out or {"done": True}, indent=2, ensure_ascii=False, default=str))
 
 
 async def eval_search(questions: Path, at_least: float, report: Path | None) -> bool:
@@ -387,8 +453,6 @@ async def eval_search(questions: Path, at_least: float, report: Path | None) -> 
 
 
 def openapi() -> None:
-    import json
-
     from wallet_assistant.api.main import create_app
 
     every = dict.fromkeys(type(get_settings().features).model_fields, True)
@@ -438,6 +502,47 @@ def main() -> None:
     close.add_argument("id")
     close.add_argument("result", choices=["succeeded", "failed"])
     close.add_argument("--note", required=True, help="how you know, e.g. the other system's reference")
+    close.add_argument(
+        "--result",
+        dest="value",
+        metavar="JSON",
+        help="what the other system answered; a step of a flow goes on with it",
+    )
+    listed = sub.add_parser("flow-runs", help="list the graph flows that ran or wait")
+    listed.add_argument(
+        "--status", choices=["running", "waiting", "held", "completed", "failed", "cancelled"]
+    )
+    one = sub.add_parser("flow-run", help="look at one flow, correct it, and let it go on").add_subparsers(
+        dest="action", required=True
+    )
+    for name, about in {
+        "show": "its state, its calls, and what keeps it from going on",
+        "history": "the state after every step",
+        "edit": "correct fields of its state",
+        "settle": "record what became of a call, after asking the other system",
+        "resume": "let it go on from its last saved step",
+        "close": "give it up; nothing is taken back",
+        "approve": "a proposal of another operator, by its id",
+        "reject": "a proposal of another operator, by its id",
+    }.items():
+        what = one.add_parser(name, help=about)
+        what.add_argument("id")
+        what.add_argument(
+            "--by",
+            default=getpass.getuser(),
+            help="who does this, for the audit log; the user of the system when omitted",
+        )
+        if name in ("edit", "resume", "close"):
+            what.add_argument("--reason", required=True)
+        if name == "edit":
+            what.add_argument("--values", required=True, metavar="JSON")
+        if name == "settle":
+            what.add_argument("call")
+            what.add_argument("result", choices=["succeeded", "failed", "accept"])
+            what.add_argument("--note", required=True, help="how you know, e.g. the other system's reference")
+            what.add_argument(
+                "--value", metavar="JSON", help="what the other system answered; the step goes on with it"
+            )
     skills = sub.add_parser("skills", help="list the skills in the database; add, replace or delete one")
     change = skills.add_mutually_exclusive_group()
     change.add_argument("--put", type=Path, metavar="FOLDER")
@@ -513,11 +618,11 @@ def main() -> None:
         case "ensure-key":
             asyncio.run(ensure_key(args.name, args.file, args.scope, args.group))
         case "hash-password":
-            from getpass import getpass
-
             from wallet_assistant.adapters.auth.basic import hash_password
 
-            print(hash_password(getpass() if sys.stdin.isatty() else sys.stdin.readline().rstrip("\n")))
+            print(
+                hash_password(getpass.getpass() if sys.stdin.isatty() else sys.stdin.readline().rstrip("\n"))
+            )
         case "rotate-key":
             asyncio.run(rotate_key())
         case "keys":
@@ -529,7 +634,11 @@ def main() -> None:
         case "actions":
             asyncio.run(open_actions())
         case "settle":
-            asyncio.run(settle(args.id, args.result, args.note))
+            asyncio.run(settle(args.id, args.result, args.note, args.value))
+        case "flow-runs":
+            asyncio.run(flow_runs(args.status))
+        case "flow-run":
+            asyncio.run(flow_run(args))
         case "skills":
             asyncio.run(stored_skills(args.put, args.delete))
         case "config":

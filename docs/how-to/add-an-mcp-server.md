@@ -38,7 +38,7 @@ Then name the tools in an agent: `"tools": ["search_issues", "create_issue"]`.
 
 1. **Find the names.** `wallet-assistant-admin mcp-tools github` lists what the server offers while `tools` is empty. A name in `tools` that the server does not have stops the start, and the message tells which one.
 2. **Decide who the server acts for.** A fixed header is the same for every user, so list no tools that return data of a certain user. The other ways are [below](#who-the-server-sees).
-3. **Decide what asks.** Every tool asks the user unless the server is `read_only: true`. Finer rules:
+3. **Decide what asks.** Every tool asks the user unless the server is `read_only: true` or the tool is in `reads`. Finer rules:
 
    ```yaml
    hitl:
@@ -49,6 +49,30 @@ Then name the tools in an agent: `"tools": ["search_issues", "create_issue"]`.
 
    The exact name wins, then the first pattern that fits.
 4. **Check** with `wallet-assistant-admin dry-run`: it connects to the server and lists the tools with "reads" or "asks first".
+
+## Tools that change something
+
+MCP has no idempotency key of its own, so the ledger has to learn from you what it needs to know:
+
+```yaml
+mcp_servers:
+  bank:
+    url: https://bank.example.com/mcp
+    tools: [send_money, get_transfer, balance]
+    reads: [get_transfer, balance] # change nothing: no approval, not on the ledger
+    actions:
+      send_money: { target: [to], key: reference, lookup: get_transfer }
+```
+
+| Field | What it says | Without it |
+|---|---|---|
+| `target` | The arguments that name whom or what the call is aimed at | While one result is not known, no other call of this tool is sent |
+| `key` | The argument that takes the idempotency key. The model does not see it. `key_prefix` is what it begins with | A call whose answer is lost stays unknown |
+| `lookup` | A tool that only reads and finds an operation by that key, given in an argument of the same name. If it knows nothing it has to answer with an error or with nothing, not with a sentence | An operator has to [settle](../operations.md#when-something-is-stuck) it |
+| `errors_are_final` | An error of the tool means that nothing was done | An error counts as "result unknown", because it may come from a payment that did arrive |
+| `operation` | A name that tools doing the same share | The name of the tool |
+
+Tools that the server itself marks as read-only stay off the ledger too. A call that `lookup` does not find is not sent again: many servers accept a second one. The start warns about tools without a key. `actions.require_for_mcp_writes` and `actions.require_key` refuse to start instead.
 
 ## What can be switched on
 
@@ -123,7 +147,7 @@ The start then reads the file instead of the server. A server that shows its too
 
 ## Keep in mind
 
-- Calls to MCP servers are not in the action ledger, because the protocol has no idempotency key. After a crash in the middle of a call, the call can happen a second time. For payments and the like write a [tool of your own](add-a-tool.md).
+- A tool that changes something and is not described under [`actions`](#tools-that-change-something) is locked as a whole while the result of one call is not known.
 - Results, resources and questions are text of somebody else. The ground rules tell the model to treat it as data, but give an agent that reads such text few tools that change something.
 - Descriptions of the tools count as tokens in every request. List only what the agent needs, or switch on `tool_search`.
 - The list of tools is read at the start. After a change of the server restart the processes.

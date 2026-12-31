@@ -276,6 +276,7 @@ class ThreadService:
                 {"tool": x.tool, "status": x.status, "result": x.result, "created_at": x.created_at}
                 for x in await _all(uow.tool_executions, user_id=user)
             ]  # fmt: skip
+            flows = await _all(uow.flows, user_id=user)
             out["files"] = [
                 {"id": f.id, "filename": f.filename, "size": f.size}
                 for f in await _all(uow.files, owner=f"user:{user}")
@@ -298,6 +299,17 @@ class ThreadService:
                 uow, self._audit.ref(user), "privacy.exported", "user", by=principal.kind
             )
             await uow.commit()
+        out["flows"] = [
+            {
+                "id": x.id,
+                "name": x.name,
+                "status": x.status,
+                "thread_id": x.thread_id,
+                "created_at": x.created_at,
+                "state": await self._runtime.flow_state(x),
+            }
+            for x in flows
+        ]
         out["agent_files"] = await self._runtime.files(user)
         for t in threads:
             config = await self._config(principal, t.id)
@@ -381,6 +393,7 @@ class ThreadService:
     async def _remove(self, uow: Any, thread_id: str) -> None:
         await self._hold(uow, thread_id)
         # Checkpoints go first: if the transaction then fails, the call can simply be repeated.
+        await self._runtime.forget_flows(await _all(uow.flows, thread_id=thread_id))
         await self._runtime.delete_thread(thread_id)
         runs = await _all(uow.runs, thread_id=thread_id)
         await self._bus.forget([r.id for r in runs])

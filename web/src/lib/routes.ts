@@ -37,6 +37,10 @@ const STAFF: Rule[] = [
   rule("GET POST", "agents"),
   rule("GET PATCH DELETE", "agents/:id"),
   rule("GET", "agents/:id/versions"),
+  rule("GET", "flows(/:id(/history)?)?"),
+  rule("POST", "flows/:id/(edit|resume|close)"),
+  rule("POST", "flows/:id/actions/[^/]+/settle"),
+  rule("POST", "flows/proposals/:id/(approve|reject)"),
   // trying an assistant
   rule("POST", "agents/:id/runs"),
   rule("GET", "runs(/:id)?"),

@@ -34,6 +34,7 @@ from wallet_assistant.api.routers import (
     agents,
     agui,
     conversations,
+    flows,
     knowledge,
     mcp,
     mcp_server,
@@ -126,6 +127,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     offered: dict[Surface, tuple[bool, list[APIRouter]]] = {
         "agents": (True, [agents.router]),
         "conversations": (True, [conversations.router]),
+        "flows": (f.graph_flows, [flows.router]),
         "admin": (True, [admin.router, *([live_config.router] if f.live_config else [])]),
         "memories": (f.memory, [conversations.memory_router]),
         "images": (f.images, [media.images_router]),

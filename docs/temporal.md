@@ -91,6 +91,7 @@ The capability `TemporalDurability` of Pydantic AI turns requests to a model and
 
 It does not work with `writes_capabilities`, `writes_answer_formats`, `background_tools` and `stale_files` of an agent, and an application or agent that asks for it is refused.
 
+A graph flow is one activity here, so Temporal shows none of its steps. Flows written with LangGraph need `flows.experimental_temporal_workflow: true`; without it the application does not start with `features.graph_flows` in this mode. Try it with your own flows before you rely on it.
 ### What Temporal keeps
 
 Every payload is encrypted with the key of the application, so its web page shows types, names and times, and no text. `security.encryption_key` or a key service is therefore required. Pieces above `queue.contents_over_kb` stay outside of Temporal, in the table `run_contents` or in the file storage (`queue.contents`), also encrypted.

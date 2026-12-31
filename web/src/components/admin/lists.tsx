@@ -55,6 +55,8 @@ const SCOPES: [string, string, string][] = [
   ["agents:write", "Change assistants", ""],
   ["knowledge:read", "Read knowledge bases", ""],
   ["knowledge:write", "Change knowledge bases", ""],
+  ["flows:read", "Read flows", "Their state and calls, with personal data hidden"],
+  ["flows:write", "Operate flows", "Record results, correct a state, let one go on"],
   ["admin", "Full access", "This console and every endpoint"],
 ];
 
@@ -147,7 +149,7 @@ export function WebhooksView() {
 
 const FEATURES: Record<string, string> = {
   hitl: "User approval", rag: "Knowledge bases", files: "Files",
-  memory: "Memory", mcp: "MCP tools", openai_compat: "OpenAI-compatible endpoint", agui: "AG-UI endpoint", a2a: "A2A endpoint", mcp_server: "MCP endpoint", web_search: "Web search", playground: "Playground and recorded steps", harness_info: "Description of the installation", schedules: "Scheduled runs", guardrails: "Guardrails", pii_masking: "Masking of personal data", webhooks: "Webhooks", rate_limit: "Rate limit", langfuse: "Langfuse", live_config: "Live configuration", conversation_messages: "Messages between conversations", mlflow: "Prompts from MLflow",
+  memory: "Memory", mcp: "MCP tools", openai_compat: "OpenAI-compatible endpoint", agui: "AG-UI endpoint", a2a: "A2A endpoint", mcp_server: "MCP endpoint", web_search: "Web search", playground: "Playground and recorded steps", harness_info: "Description of the installation", schedules: "Scheduled runs", guardrails: "Guardrails", pii_masking: "Masking of personal data", webhooks: "Webhooks", rate_limit: "Rate limit", langfuse: "Langfuse", live_config: "Live configuration", conversation_messages: "Messages between conversations", mlflow: "Prompts from MLflow", graph_flows: "Graph flows",
 };
 const BACKENDS: Record<string, string> = { queue: "Queue", eventbus: "Live events", vector: "Vector store", storage: "File storage" };
 

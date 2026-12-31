@@ -505,6 +505,183 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/flows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Flows
+         * @description Newest first. Without the scope `flows:read`, those of the user.
+         */
+        get: operations["list_flows_v1_flows_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/flows/{flow_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Flow
+         * @description The user sees which steps are done. With the scope `flows:read` also the state, masked, and what keeps the flow from going on; that is written to the audit log.
+         */
+        get: operations["get_flow_v1_flows__flow_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/flows/{flow_id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Flow History
+         * @description The state after every step, newest first. A flow written with pydantic-graph has only the newest one.
+         */
+        get: operations["flow_history_v1_flows__flow_id__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/flows/{flow_id}/edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Edit Flow
+         * @description Correct fields that the flow names in `editable`. What the user has approved is asked again. With `flows.operator.edit: two` this is a proposal.
+         */
+        post: operations["edit_flow_v1_flows__flow_id__edit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/flows/{flow_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume Flow
+         * @description Let it go on from its last saved step, in a new run of the same conversation. 409 while the result of a call is not settled.
+         */
+        post: operations["resume_flow_v1_flows__flow_id__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/flows/{flow_id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close Flow
+         * @description Give it up. Nothing that was done is taken back.
+         */
+        post: operations["close_flow_v1_flows__flow_id__close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/flows/{flow_id}/actions/{call}/settle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Settle Action
+         * @description Record what became of a call, after asking the other system. `accept`: the first result counts, although the step asked for something else the second time.
+         */
+        post: operations["settle_action_v1_flows__flow_id__actions__call__settle_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/flows/proposals/{proposal_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Proposal
+         * @description Somebody else than who proposed it. 409 when the flow has changed since.
+         */
+        post: operations["approve_proposal_v1_flows_proposals__proposal_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/flows/proposals/{proposal_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject Proposal */
+        post: operations["reject_proposal_v1_flows_proposals__proposal_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/api-keys": {
         parameters: {
             query?: never;
@@ -2407,6 +2584,259 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** FlowAction */
+        FlowAction: {
+            /** Call */
+            call: string;
+            /** Tool */
+            tool: string;
+            /**
+             * Status
+             * @description `pending` and `unknown` have to be settled before the flow goes on
+             */
+            status: string;
+            /** Result */
+            result: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Changed
+             * @description The step asked for something else when it ran again
+             */
+            changed: boolean;
+        };
+        /** FlowChanged */
+        FlowChanged: {
+            /**
+             * Run Id
+             * @description The run in which it goes on
+             */
+            run_id?: string | null;
+            /** @description Waits for a second person */
+            proposal?: components["schemas"]["FlowProposalOut"] | null;
+        };
+        /** FlowDetail */
+        FlowDetail: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Engine */
+            engine: string;
+            /**
+             * Status
+             * @description `waiting`: for the user. `held`: for an operator
+             * @enum {string}
+             */
+            status: "running" | "waiting" | "held" | "completed" | "failed" | "cancelled";
+            /**
+             * Reason
+             * @description Why it is held: outcome_unknown, arguments_changed, action_unresolved or run_failed
+             */
+            reason: string | null;
+            /** Thread Id */
+            thread_id: string;
+            /**
+             * Run Id
+             * @description The newest run that worked on it
+             */
+            run_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Steps */
+            steps: components["schemas"]["FlowStep"][];
+            /**
+             * State
+             * @description Personal data is masked
+             * @default {}
+             */
+            state: {
+                [key: string]: unknown;
+            };
+            /**
+             * Editable
+             * @default []
+             */
+            editable: string[];
+            /**
+             * Actions
+             * @default []
+             */
+            actions: components["schemas"]["FlowAction"][];
+            /**
+             * Unresolved
+             * @description What keeps the flow from going on
+             * @default []
+             */
+            unresolved: components["schemas"]["FlowUnresolved"][];
+            /**
+             * Warnings
+             * @description What was done already
+             * @default []
+             */
+            warnings: string[];
+            /**
+             * Proposals
+             * @default []
+             */
+            proposals: components["schemas"]["FlowProposalOut"][];
+        };
+        /** FlowEdit */
+        FlowEdit: {
+            /**
+             * Reason
+             * @description For the audit log
+             */
+            reason: string;
+            /** Values */
+            values: {
+                [key: string]: unknown;
+            };
+        };
+        /** FlowHistoryEntry */
+        FlowHistoryEntry: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Next */
+            next: string[];
+            /**
+             * State
+             * @default {}
+             */
+            state: {
+                [key: string]: unknown;
+            };
+        };
+        /** FlowOut */
+        FlowOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Engine */
+            engine: string;
+            /**
+             * Status
+             * @description `waiting`: for the user. `held`: for an operator
+             * @enum {string}
+             */
+            status: "running" | "waiting" | "held" | "completed" | "failed" | "cancelled";
+            /**
+             * Reason
+             * @description Why it is held: outcome_unknown, arguments_changed, action_unresolved or run_failed
+             */
+            reason: string | null;
+            /** Thread Id */
+            thread_id: string;
+            /**
+             * Run Id
+             * @description The newest run that worked on it
+             */
+            run_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Finished At */
+            finished_at: string | null;
+        };
+        /** FlowProposalOut */
+        FlowProposalOut: {
+            /** Id */
+            id: string;
+            /** Flow Id */
+            flow_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "edit" | "resume";
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "approved" | "rejected";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** FlowReason */
+        FlowReason: {
+            /**
+             * Reason
+             * @description For the audit log
+             */
+            reason: string;
+        };
+        /** FlowSettle */
+        FlowSettle: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "succeeded" | "failed" | "accept";
+            /**
+             * Note
+             * @description How you know, such as the reference in the other system
+             */
+            note: string;
+            /**
+             * Result
+             * @description What the other system would have answered. The step goes on with it
+             */
+            result?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** FlowStep */
+        FlowStep: {
+            /** Step */
+            step: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+        };
+        /** FlowUnresolved */
+        FlowUnresolved: {
+            /** Call */
+            call: string;
+            /** Tool */
+            tool: string;
+            /** Why */
+            why: string;
+        };
         /**
          * FunctionCall
          * @description The name and arguments of a tool call.
@@ -2555,6 +2985,11 @@ export interface components {
         Listing_AgentVersionOut_: {
             /** Data */
             data: components["schemas"]["AgentVersionOut"][];
+        };
+        /** Listing[FlowHistoryEntry] */
+        Listing_FlowHistoryEntry_: {
+            /** Data */
+            data: components["schemas"]["FlowHistoryEntry"][];
         };
         /** Listing[MemoryOut] */
         Listing_MemoryOut_: {
@@ -2761,6 +3196,16 @@ export interface components {
         Page_FeedbackOut_: {
             /** Data */
             data: components["schemas"]["FeedbackOut"][];
+            /**
+             * Next Cursor
+             * @description Pass as `cursor` for the next page; null on the last one
+             */
+            next_cursor: string | null;
+        };
+        /** Page[FlowOut] */
+        Page_FlowOut_: {
+            /** Data */
+            data: components["schemas"]["FlowOut"][];
             /**
              * Next Cursor
              * @description Pass as `cursor` for the next page; null on the last one
@@ -4689,6 +5134,303 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    list_flows_v1_flows_get: {
+        parameters: {
+            query?: {
+                status?: ("running" | "waiting" | "held" | "completed" | "failed" | "cancelled") | null;
+                thread_id?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_FlowOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_flow_v1_flows__flow_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    flow_history_v1_flows__flow_id__history_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Listing_FlowHistoryEntry_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_flow_v1_flows__flow_id__edit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowChanged"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_flow_v1_flows__flow_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowReason"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowChanged"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_flow_v1_flows__flow_id__close_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowReason"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    settle_action_v1_flows__flow_id__actions__call__settle_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flow_id: string;
+                call: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowSettle"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_proposal_v1_flows_proposals__proposal_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowChanged"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_proposal_v1_flows_proposals__proposal_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowChanged"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

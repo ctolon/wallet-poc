@@ -5,10 +5,15 @@ tests:
   - interval: 15s
     input_series: # one abandoned call, found by the worker
       - { series: 'agentburst_actions_open', values: '0x8 1x40' }
+      - { series: 'agentburst_flows_held', values: '0x8 1x40' }
       - { series: 'up{job="wallet_assistant",service="api"}', values: '1x60' }
       - { series: 'up{job="wallet_assistant",service="worker"}', values: '1x60' }
     alert_rule_test:
       - { eval_time: 1m, alertname: ActionOutcomeUnknown, exp_alerts: [] }
+      - { eval_time: 1m, alertname: FlowsHeld, exp_alerts: [] }
+      - eval_time: 3m
+        alertname: FlowsHeld
+        exp_alerts: [{ exp_labels: { severity: critical }, exp_annotations: { summary: "A graph flow needs an operator. List them with `wallet-assistant-admin flow-runs --status held`." } }]
       - eval_time: 3m
         alertname: ActionOutcomeUnknown
         exp_alerts: [{ exp_labels: { severity: critical } , exp_annotations: { summary: "A call to another system has no confirmed result. List them with `wallet-assistant-admin actions` and close them with `settle`." } }]
