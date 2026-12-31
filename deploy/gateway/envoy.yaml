@@ -1,0 +1,51 @@
+# An example of a gateway that signs people in for the API. It checks the JWT, and writes who the user is over whatever the client sent.
+# For your own sign-in, put your issuer and audience below and replace local_jwks with remote_jwks: docs/gateway.md
+static_resources:
+  listeners:
+    - address: { socket_address: { address: 0.0.0.0, port_value: 8080 } }
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: gateway
+                normalize_path: true
+                merge_slashes: true
+                path_with_escaped_slashes_action: REJECT_REQUEST
+                stream_idle_timeout: 330s # an answer may think for a while; runs.timeout_seconds is 300
+                upgrade_configs: []
+                route_config:
+                  virtual_hosts:
+                    - name: api
+                      domains: ["*"]
+                      # Other ways to say who one is, which only the gateway decides here.
+                      request_headers_to_remove: [authorization, x-api-key, x-user-groups, x-gateway-secret, cookie]
+                      routes:
+                        - match: { prefix: /v1/admin }
+                          direct_response: { status: 404 }
+                        - match: { prefix: /v1/ }
+                          route: { cluster: api, timeout: 0s }
+                http_filters:
+                  - name: envoy.filters.http.jwt_authn
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
+                      providers:
+                        wallet:
+                          issuer: https://login.wallet.example
+                          audiences: [wallet_assistant]
+                          require_expiration: true
+                          local_jwks: { filename: /etc/envoy/jwks.json }
+                          # The two headers are replaced, or removed when the token has no `sub`.
+                          claim_to_headers:
+                            - { header_name: x-user-id, claim_name: sub }
+                            - { header_name: x-wallet-user, claim_name: sub }
+                      rules: [{ match: { prefix: / }, requires: { provider_name: wallet } }]
+                  - name: envoy.filters.http.router
+                    typed_config: { "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router }
+  clusters:
+    - name: api
+      type: STRICT_DNS
+      connect_timeout: 5s
+      load_assignment:
+        cluster_name: api
+        endpoints: [{ lb_endpoints: [{ endpoint: { address: { socket_address: { address: api, port_value: 8000 } } } }] }]

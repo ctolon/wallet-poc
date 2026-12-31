@@ -10,4 +10,5 @@ patches:
     patch: |
       - { op: add, path: /spec/template/spec/containers/0/command/-, value: documents }
       - { op: replace, path: /spec/replicas, value: 1 }
+      - { op: replace, path: /spec/template/spec/containers/0/resources/limits/memory, value: 4Gi } # large PDFs
       - { op: remove, path: /metadata/labels/sandboxes } # runs no agents

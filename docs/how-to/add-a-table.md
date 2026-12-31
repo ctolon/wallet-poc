@@ -62,7 +62,7 @@ uv run wallet-assistant-admin migrate                       # and try it
 docker stop schema
 ```
 
-The files are numbered. 0001 to 0003 belong to the template, so your first one is `0004_…`. Read the file before you commit it. A renamed column looks like one that was dropped and one that was added, and that loses its content.
+The files are numbered. 0001 to 0004 belong to the template, so your first one is `0005_…`. Read the file before you commit it. A renamed column looks like one that was dropped and one that was added, and that loses its content.
 
 - **Never change a migration that has run somewhere.** Write another one.
 - **Only add** in a release: a new column with a default or `NULL`, a new table. Old processes still run while the new ones start. Remove a column one release later.

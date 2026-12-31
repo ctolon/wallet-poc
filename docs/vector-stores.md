@@ -236,6 +236,8 @@ vector:
 
 Chroma keeps the search parameters in the index. When they change, the start writes them there, for all processes.
 
+Its index is approximate. Among hundreds of nearly identical passages it can miss one for good, whatever `ef_search` is.
+
 ```yaml
 vector:
   index_params: { max_neighbors: 32, ef_construction: 200 }

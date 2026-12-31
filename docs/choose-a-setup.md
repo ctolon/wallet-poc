@@ -10,6 +10,8 @@ flowchart TD
   small -- a limit is reached --> measure[Measure which one,<br/>see below] --> many
 ```
 
+The last one, complete and with every connection: [reference-architecture.md](reference-architecture.md).
+
 ## Three setups
 
 | | On your machine | One machine | Several machines |
@@ -66,7 +68,7 @@ It only carries ids, a few for each answer. Every queue here is faster than the 
 - **NATS**: a small server made for this; three of them for replicas.
 - **Kafka, RabbitMQ**: when your company runs them. Kafka cannot repeat one job alone, so a failing one holds up its neighbours.
 - **SQS, Pub/Sub, Service Bus**: nothing to run, in the cloud where the rest is.
-- **Temporal**: when people should see each job in a web page and start it again. With `temporal_mode: steps` they see every step of an answer, and any worker can go on with the next one: [temporal.md](temporal.md).
+- **Temporal**: when people should see each job in a web page and start it again. With `temporal_mode: steps` they see every step of an answer, and any worker can go on with the next one. `temporal_mode: workflow` runs the agent itself inside Temporal, which is experimental: [temporal.md](temporal.md).
 
 ### Event bus
 

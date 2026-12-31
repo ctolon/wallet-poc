@@ -11,6 +11,8 @@ resources:
 components:
   - ../sandbox-pods # commands of agents in pods of this namespace; or ../sandbox for agent-sandbox
   # - ../workers # put it first: one Deployment for each role; `replicas` below then takes worker-runs
+  # - ../keda # needs KEDA and ../workers above it: as many workers as there are jobs. Take worker-runs out of `replicas` then
+  # - ../egress # what may leave the pods; put in your addresses first
   # - ../monitoring # needs the Prometheus Operator in the cluster
 patches: # the database is there already, so a migration that fails twice is wrong: stop the release soon
   - target: { kind: Job, name: migrate }

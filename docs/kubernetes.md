@@ -12,6 +12,8 @@ Plain manifests, put together with kustomize. The application reads the same `de
 | `kubernetes/sandbox` | pods for the commands of agents from agent-sandbox, [sandbox.md](sandbox.md) |
 | `kubernetes/sandbox-pods` | ordinary pods for the commands of agents, [sandbox.md](sandbox.md) |
 | `kubernetes/workers` | one Deployment for each role of the worker instead of one for all |
+| `kubernetes/keda` | as many workers as there are jobs, with KEDA |
+| `kubernetes/egress` | rules for what may leave the pods |
 
 ## A local cluster
 
@@ -65,9 +67,33 @@ flowchart TB
   api & worker --> others[(postgres, postgres,<br/>pgvector, ceph)]
 ```
 
+## As many workers as there are jobs
+
+Runs wait for models most of the time, so the CPU of a worker does not show how busy it is. The component `../keda` scales each role by its jobs, waiting and running together: if only the waiting ones counted, a pod would be stopped in the middle of its work.
+
+| Source | Needs | Choose it when |
+|---|---|---|
+| `postgres.yaml` | A database user with `SELECT` on `runs`, `documents` and `webhook_deliveries`, in the Secret `keda-postgres` | You have no Prometheus |
+| `prometheus.yaml` | The component `../monitoring` | You have it: the database is asked once, not once for each role |
+
+1. Install [KEDA](https://keda.sh) in the cluster.
+2. In `kubernetes/production/kustomization.yaml` switch on `../workers` and below it `../keda`, and take `worker-runs` out of `replicas`.
+3. Choose the source in `kubernetes/keda/kustomization.yaml`.
+4. Set `targetQueryValue` or `threshold` below `runs.worker_concurrency`, which is what one pod does at a time.
+
+A pod that is removed gives its runs back; another one goes on from the last step. The role `scheduler` keeps its fixed number: without it no job reaches the queue.
+
+## What may leave the pods
+
+`../egress` closes everything that goes out and opens DNS, the namespace itself, your data services and port 443 on the internet. Private networks and the metadata service of the cloud stay closed.
+
+1. Put the addresses of your services into `egress-data`.
+2. Switch the component on, and watch `wallet-assistant-admin dry-run` in a pod: it asks every service.
+3. A policy of Kubernetes knows only addresses, not names. To allow `api.openai.com` and nothing else, use `cilium.yaml` or an egress proxy, and remove the policy `internet`: otherwise both count, and the wider one wins.
+
 ## Good to know
 
 - The containers run as user 10001. Some clusters and network file systems want another number: build the image with `--build-arg APP_UID=…` and write the same number in `runAsUser`, `runAsGroup` and `fsGroup` of `base/api.yaml`, `base/migrate.yaml` and `base/worker/worker.yaml`. The template option `app_uid` does both.
-- Policies need a network plugin that enforces them (Calico, Cilium, k3s). Going out is not limited, because models and tools are out there.
+- Policies need a network plugin that enforces them (Calico, Cilium, k3s). Going out is not limited by default, because models and tools are out there; [`egress`](#what-may-leave-the-pods) changes that.
 - Only the web application has an ingress. For other callers of the API add an ingress and a rule in `base/network-policy.yaml`. Limit `/admin` and `/api/staff*` to your internal network.
-- The API scales by CPU. The worker has a fixed number of pods; to scale it by the length of the queue use KEDA. With the component `../workers`, first in the list, each role has its own Deployment, and `replicas` names `worker-runs`.
+- The API scales by CPU. The worker has a fixed number of pods, unless you use [KEDA](#as-many-workers-as-there-are-jobs). With the component `../workers`, first in the list, each role has its own Deployment, and `replicas` names `worker-runs`.

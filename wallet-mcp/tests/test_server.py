@@ -1,4 +1,5 @@
 import json
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -38,7 +39,7 @@ async def test_without_a_known_user_nothing_is_said(as_user, name: str | None) -
 async def test_no_tool_takes_a_user() -> None:
     async with Client(server.mcp) as client:
         tools = await client.list_tools()
-    assert len(tools) == 6
+    assert len(tools) == 8
     assert not [t.name for t in tools for p in t.model_dump(by_alias=True)["inputSchema"].get("properties", {}) if "user" in p]
 
 
@@ -59,6 +60,40 @@ async def test_a_card_is_frozen_only_for_its_owner(as_user) -> None:
     as_user("liam.carter")
     with pytest.raises(ToolError):
         await call("freeze_card", last_four="4417")
+
+
+async def test_a_transfer_is_checked_first(as_user) -> None:
+    as_user("liam.carter")
+    fine = await call("check_transfer", to="emma", amount="20")
+    assert fine["possible"] and (fine["to"], fine["amount"], fine["currency"]) == ("Emma Wilson", "20.00", "EUR")
+    for args, reason in (
+        ({"to": "Nobody Known", "amount": "5"}, "no contact"),
+        ({"to": "emma", "amount": "400"}, "not enough"),
+        ({"to": "emma", "amount": "5", "currency": "USD"}, "only possible in EUR"),
+    ):
+        assert reason in (await call("check_transfer", **args))["reason"]
+    as_user("noah.bennett")
+    assert "one day" not in str(await call("check_transfer", to="emma", amount="1000"))
+    assert "more than zero" in (await call("check_transfer", to="emma", amount="0.00"))["reason"]
+    for amount in ("-5", "1.234", "1e3"):
+        with pytest.raises(ToolError):
+            await call("check_transfer", to="emma", amount=amount)
+
+
+async def test_money_is_sent_once(as_user) -> None:
+    as_user("emma.wilson")
+    before = Decimal((await call("get_balances"))[0]["available"])
+    as_user("sofia.rossi")
+    mine = Decimal((await call("get_balances"))[0]["available"])
+    order = {"to": "Emma Wilson", "amount": "10.50", "reference": "test-00001", "note": "Lunch"}
+    first = await call("send_money", **order)
+    assert first == await call("send_money", **order)
+    assert Decimal((await call("get_balances"))[0]["available"]) == mine - Decimal("10.50")
+    with pytest.raises(ToolError):
+        await call("send_money", **{**order, "amount": "11"})
+    as_user("emma.wilson")
+    assert Decimal((await call("get_balances"))[0]["available"]) == before + Decimal("10.50")
+    assert (await call("list_transactions", days=1, category="transfer"))["transactions"][0]["note"] == "Lunch"
 
 
 def test_the_login_page_offers_the_same_users() -> None:

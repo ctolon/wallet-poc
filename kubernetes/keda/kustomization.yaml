@@ -1,0 +1,6 @@
+# Scales the workers by the jobs that are waiting or running. Needs KEDA in the cluster, and ../workers, which gives each role a Deployment.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources: # one of the two
+  - postgres.yaml
+  # - prometheus.yaml # needs ../monitoring

@@ -30,6 +30,22 @@ description: Use when the user asks for minutes of a meeting. Gives the structur
 
 Give it to an agent, or to one of its subagents: `"skills": ["meeting-minutes"]`.
 
+## Skills that an agent proposes
+
+With `features.live_config` and `features.skill_proposals`, an agent with the tool `propose_skill` can write down what worked. Nothing changes yet: the text waits until an administrator has read it.
+
+```mermaid
+flowchart LR
+  agent[Agent<br/>propose_skill] --> check{Looks like<br/>an attack?}
+  check -- yes --> no[Refused]
+  check -- no --> list[GET /v1/admin/skill-proposals]
+  list --> admin{Administrator}
+  admin -- approve --> live[Skill of the<br/>live configuration]
+  admin -- reject --> gone[Kept as rejected]
+```
+
+`POST /v1/admin/skill-proposals/{id}/approve` or `/reject` decides. An approved skill still has to be named in `skills` of an agent.
+
 ## Skills from elsewhere
 
 People who do not deploy the application can still change skills:

@@ -21,7 +21,7 @@ Carries the ids of jobs from the scheduler to the workers, at least once. Each r
 | `redis` | Redis is there anyway | | Streams with a consumer group; a job of a dead worker is taken over after 10 seconds |
 | `kafka` | Kafka is your company's standard | `kafka` | 12 partitions. Kafka cannot redeliver one record, so a failing job holds up its partition while it is repeated |
 | `rabbitmq` | RabbitMQ is there anyway | `rabbitmq` | Quorum queue |
-| `temporal` | You want to see and restart jobs in Temporal's web page | `temporal` | Each job is a workflow. Only ids reach Temporal. `namespace`, `api_key` for Temporal Cloud. `temporal_mode: steps` shows every step: [temporal.md](temporal.md) |
+| `temporal` | You want to see and restart jobs in Temporal's web page | `temporal` | Each job is a workflow. Only ids reach Temporal. `namespace`, `api_key` for Temporal Cloud. `temporal_mode: steps` shows every step, `workflow` every call: [temporal.md](temporal.md) |
 | `sqs` | AWS | `sqs` | Standard queue; `region`. An `http` address in `url` names another server, such as ElasticMQ |
 | `pubsub` | Google Cloud | `pubsub` | `project`; uses the default credentials |
 | `service_bus` | Azure | `service_bus` | The queues must exist, one for each role; `url` is the connection string. Set their maximum delivery count above `queue.max_deliveries` |

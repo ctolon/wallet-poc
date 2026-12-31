@@ -26,6 +26,7 @@ from wallet_assistant.adapters.telemetry.telemetry import (
 )
 from wallet_assistant.api import errors
 from wallet_assistant.api.deps import request_limit
+from wallet_assistant.api.gateway import Peer
 from wallet_assistant.api.protection import Protection
 from wallet_assistant.api.routers import (
     a2a,
@@ -117,6 +118,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.add_middleware(
             TrustedHostMiddleware, allowed_hosts=[*settings.api.allowed_hosts, "localhost", "127.0.0.1"]
         )
+
+    if "gateway" in settings.auth.methods:
+        app.add_middleware(Peer)  # the last one added is the first to see a request
 
     # What is not served does not exist: its paths answer 404 and are missing from the docs.
     offered: dict[Surface, tuple[bool, list[APIRouter]]] = {

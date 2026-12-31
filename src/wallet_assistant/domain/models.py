@@ -115,6 +115,7 @@ class Thread:
     metadata: dict[str, Any] = field(default_factory=dict)
     ephemeral: bool = False
     exposed: bool = False  # it has read text of strangers, see hitl.untrusted
+    branched_from: str | None = None  # the conversation whose images it may still show
     id: str = field(default_factory=new_id)
     created_at: datetime = field(default_factory=now)
     updated_at: datetime = field(default_factory=now)
@@ -167,6 +168,9 @@ class Run:
     system_prompt: str | None = field(
         default=None, repr=False
     )  # in place of the agent's own, for this answer
+    request: dict[str, Any] | None = field(
+        default=None, repr=False
+    )  # `schema` of the answer, `tools` of the client, `echo` for the client
     groups: list[str] = field(default_factory=list)  # of the user when the run was started
     token_limit: int | None = None  # set aside for it, see `quota.tokens_per_run`
     cancel_requested: bool = False
@@ -409,6 +413,39 @@ class Image:
     size: int
     data: str = field(repr=False)
     thread_id: str | None = None  # empty until a message names it
+    id: str = field(default_factory=new_id)
+    created_at: datetime = field(default_factory=now)
+
+
+@dataclass
+class Artifact:
+    """A file that an agent made for the user. Its bytes are in the file storage."""
+
+    user_id: str
+    thread_id: str
+    path: str  # below /artifacts
+    content_type: str
+    size: int
+    updated_at: datetime = field(default_factory=now)
+    id: str = field(default_factory=new_id)
+    created_at: datetime = field(default_factory=now)
+
+    @property
+    def storage_key(self) -> str:
+        return f"artifacts/{self.id}"
+
+
+@dataclass
+class SkillProposal:
+    """A skill that an agent wrote. It counts only once an administrator has approved it."""
+
+    user_id: str
+    agent_id: str
+    name: str
+    text: str  # the whole SKILL.md
+    status: str = "pending"  # pending | approved | rejected
+    decided_by: str | None = None
+    decided_at: datetime | None = None
     id: str = field(default_factory=new_id)
     created_at: datetime = field(default_factory=now)
 

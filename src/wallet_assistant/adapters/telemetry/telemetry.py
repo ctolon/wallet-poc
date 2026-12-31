@@ -41,6 +41,12 @@ JOBS = Counter("agentburst_jobs_total", "Jobs taken from the queue", ["kind", "o
 OPEN_ACTIONS = Gauge(
     "agentburst_actions_open", "Calls without a confirmed outcome", multiprocess_mode="livemostrecent"
 )
+UNFINISHED_JOBS = Gauge(
+    "agentburst_jobs_unfinished",
+    "Jobs that wait for a worker or are being done",
+    ["kind"],
+    multiprocess_mode="livemostrecent",
+)
 DEPENDENCY_UP = Gauge(
     "agentburst_dependency_up", "1 when a dependency answers", ["name"], multiprocess_mode="livemostrecent"
 )
@@ -170,6 +176,9 @@ class AppTelemetry:
 
     def actions_open(self, count: int) -> None:
         OPEN_ACTIONS.set(count)
+
+    def jobs_unfinished(self, kind: str, count: int) -> None:
+        UNFINISHED_JOBS.labels(kind).set(count)
 
     def dependency(self, name: str, up: bool) -> None:
         DEPENDENCY_UP.labels(name).set(up)

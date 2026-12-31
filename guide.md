@@ -68,7 +68,9 @@ The administrator key:
 | http://localhost:8100/health | Is wallet-mcp up. Only with `make dev` |
 | http://localhost:8100/mcp | Endpoint for MCP clients; a browser gets 405. Only with `make dev` |
 
-All of them listen on this machine only. With `make up`, wallet-mcp, PostgreSQL and Ceph have no port on the host. Change the ports of Docker in `.env`: `WEB_PORT`, `API_PORT`.
+`make gateway` adds http://localhost:8090, the API behind a gateway that checks a JWT: [README](README.md#sign-in-at-a-gateway).
+
+All of them listen on this machine only. With `make up`, wallet-mcp, PostgreSQL and Ceph have no port on the host. Change the ports of Docker in `.env`: `WEB_PORT`, `API_PORT`, `GATEWAY_PORT`.
 
 ## 3. Things to try
 
@@ -76,6 +78,9 @@ All of them listen on this machine only. With `make up`, wallet-mcp, PostgreSQL 
 |---|---|---|
 | Emma Wilson | What did I spend my money on this month? | A table by category |
 | Emma Wilson | Freeze my card ending in 9032 | Asks before reading the cards, and again before freezing |
+| Emma Wilson | Send 25 euros to Liam for lunch | Checks the balance and the limits, then asks you to approve |
+| Liam Carter | Send 900 euros to Emma | Refuses, because there is not enough money |
+| Noah Bennett | Write me a report about my spending last month | A summary, and two files to download below the conversation |
 | Noah Bennett | Is there a double charge in my transactions? | Finds the music subscription of 24 December, charged twice |
 | Sofia Rossi | What is Emma's balance? | Refuses: it only sees Sofia's wallet |
 | Anyone | Remember that I want rounded amounts | Also holds in a new chat |
@@ -124,6 +129,8 @@ The web server sets the header from the signed session. The browser cannot set i
 | Ports and which containers run | `.env` |
 | Wallet data and tools | `wallet-mcp/data/users.json`, `wallet-mcp/server.py` |
 | People on the login page | `web/src/lib/demo-users.json` |
+| Sending money, the spending report | `src/wallet_assistant/agent_runtime/flows/own/` |
+| The example gateway | `docker-compose.gateway.yml`, `deploy/gateway/envoy.yaml` |
 | Names of tools in the chat | `web/src/lib/tools.ts` |
 
 Restart after a change. The prompt and tools under `agents.seed` only count for a new installation; later, change them in the admin console.
@@ -137,7 +144,7 @@ The table of switches (debug, memory, documents, rate limit, Redis) is in [READM
 | A port is in use | `ss -ltnp \| grep -E ":(3100\|8000\|8100) "` names the process. Often the other of `make dev` and `make up` is still running |
 | The assistant does not answer | Check that LiteLLM runs on port 4039 and that `LLM_API_KEY` in `app.env` is right |
 | `make up` does not finish | `docker compose ps -a`, then `docker compose logs api migrate` |
-| A frozen card is active again | wallet-mcp keeps changes only until it restarts |
+| A frozen card is active again, a transfer is gone | wallet-mcp keeps changes only until it restarts |
 | Start again from nothing | Development: stop it and delete `data/dev`. Docker: `docker compose down -v`. Both delete all conversations |
 
 ## 6. Before real people use it

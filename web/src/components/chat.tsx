@@ -1,17 +1,17 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, FileText, Square, ThumbsDown, ThumbsUp, Volume2, X } from "lucide-react";
+import { Check, Download, FileText, GitBranch, Pencil, Square, ThumbsDown, ThumbsUp, Volume2, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api, ApiError, follow, raw, type Area } from "@/lib/api";
+import { api, ApiError, BASE, follow, raw, type Area } from "@/lib/api";
 import { isFinal, isWorking, startLive, type Live } from "@/lib/live";
 import { useDebug } from "@/lib/debug";
 import { imageUrl, spoken, useCapabilities } from "@/lib/media";
 import { stepLabel } from "@/lib/tools";
-import type { Agent, ImageInfo, Message, Page, Run, RunSummary, Source } from "@/lib/types";
+import type { Agent, Artifact, ImageInfo, Message, Page, Run, RunSummary, Source, Thread } from "@/lib/types";
 import { Approvals, type Decision } from "./approval";
 import { Composer, type Draft } from "./composer";
 import { PastTrace, Trace } from "./trace";
@@ -180,12 +180,17 @@ export function Chat({ threadId, name, tried }: { threadId?: string; name?: stri
           {shown.map((m, i) => {
             const last = m.role !== "user" && shown[i + 1]?.run_id !== m.run_id;
             const run = m.run_id ? byRun.get(m.run_id) : undefined;
-            return m.role === "user" ? <Mine key={m.id ?? i} area={area} text={m.content} images={m.images ?? []} /> : (
+            return m.role === "user" ? (
+              <div key={m.id ?? i}>
+                <Mine area={area} text={m.content} images={m.images ?? []} />
+                {!tried && m.run_id && threadId && m.content && run ? <AskAgain threadId={threadId} runId={m.run_id} agent={run.agent_id} text={m.content} images={m.images ?? []} /> : null}
+              </div>
+            ) : (
               <article key={m.id ?? i} aria-label="Assistant">
                 <Answer text={m.content} />
                 {last && run?.sources.length ? <Sources sources={run.sources} /> : null}
                 {last && run && steps ? <PastTrace area={area} runId={run.id} open={debug && run.id === latest?.id} /> : null}
-                {last ? <div className="mt-2 -ml-2 flex flex-wrap items-center empty:hidden"><ReadAloud area={area} text={m.content} />{run?.status === "succeeded" && !tried ? <Rate runId={run.id} /> : null}</div> : null}
+                {last ? <div className="mt-2 -ml-2 flex flex-wrap items-center empty:hidden"><ReadAloud area={area} text={m.content} />{run?.status === "succeeded" && !tried ? <><Rate runId={run.id} />{threadId ? <GoOnFrom threadId={threadId} runId={run.id} /> : null}</> : null}</div> : null}
               </article>
             );
           })}
@@ -200,6 +205,7 @@ export function Chat({ threadId, name, tried }: { threadId?: string; name?: stri
           ) : null}
           {ended && steps ? <PastTrace area={area} runId={latest.id} open={debug} /> : null}
           {ended ? <Notice tone={latest.status === "failed" ? "bad" : "warn"}>{ended}</Notice> : null}
+          {!live && !tried && threadId ? <Files threadId={threadId} /> : null}
           {problem ? <Failure error={problem} retry={live && isWorking(live.status) ? () => { setProblem(null); void watch(live); } : undefined} /> : null}
         </div>
       </div>
@@ -338,6 +344,71 @@ function Sources({ sources }: { sources: Source[] }) {
         {sources.map((s, i) => <li key={i} className="px-3 py-2.5"><p className="font-semibold">{s.source}</p><p className="mt-0.5 line-clamp-4 text-sm whitespace-pre-line text-muted">{s.text}</p></li>)}
       </ol>
     </details>
+  );
+}
+
+/** Files that the assistant left in this conversation. */
+function Files({ threadId }: { threadId: string }) {
+  const can = useCapabilities("user");
+  const files = useQuery({ queryKey: ["artifacts", threadId], enabled: !!can?.artifacts, queryFn: () => api<Page<Artifact>>("user", `artifacts?thread_id=${threadId}&limit=100`) });
+  if (!files.data?.data.length) return null;
+  return (
+    <section aria-label="Files" className="max-w-[68ch] rounded-lg border">
+      <h2 className="px-3 py-2 font-medium">Files</h2>
+      <ul className="divide-y border-t">
+        {files.data.data.map((f) => (
+          <li key={f.id}><a href={`${BASE.user}artifacts/${f.id}/content`} download className="flex min-h-10 items-center gap-2 px-3 py-2 hover:bg-hover"><Download className="size-4 text-muted" aria-hidden /><span className="wrap-anywhere">{f.path.slice(1)}</span></a></li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function GoOnFrom({ threadId, runId }: { threadId: string; runId: string }) {
+  const router = useRouter();
+  const client = useQueryClient();
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const branch = async () => {
+    setBusy(true);
+    try {
+      const made = await api<Thread>("user", `threads/${threadId}/branch`, { method: "POST", body: { run_id: runId } });
+      void client.invalidateQueries({ queryKey: ["threads"] });
+      router.push(`/chat/${made.id}`);
+    } catch (e) { setError(e); setBusy(false); }
+  };
+  return <><IconButton label="Continue from here in a new conversation" disabled={busy} onClick={branch}><GitBranch /></IconButton>{error ? <Failure error={error} /> : null}</>;
+}
+
+/** The question in other words, in a new conversation that knows what came before it. */
+function AskAgain({ threadId, runId, agent, text, images }: { threadId: string; runId: string; agent: string; text: string; images: ImageInfo[] }) {
+  const router = useRouter();
+  const client = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const ask = async (words: string) => {
+    if (!words || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const made = await api<Thread>("user", `threads/${threadId}/branch`, { method: "POST", body: { run_id: runId, before: true } });
+      await api<Run>("user", `agents/${agent}/runs`, { method: "POST", body: { input: words, thread_id: made.id } });
+      void client.invalidateQueries({ queryKey: ["threads"] });
+      router.push(`/chat/${made.id}`);
+    } catch (e) { setError(e); setBusy(false); }
+  };
+  return (
+    <div className="flex justify-end">
+      <IconButton label="Edit and ask again" onClick={() => setOpen(true)}><Pencil /></IconButton>
+      <Dialog open={open} onClose={() => setOpen(false)} title="Ask again">
+        <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void ask(String(new FormData(e.currentTarget).get("text")).trim()); }}>
+          <TextArea label="Your question" name="text" rows={5} maxLength={16000} defaultValue={text} hint={`This starts a new conversation; this one stays as it is.${images.length ? " Images are not taken along." : ""}`} />
+          {error ? <Failure error={error} /> : null}
+          <div className="flex justify-end"><Button type="submit" look="primary" disabled={busy}>Ask</Button></div>
+        </form>
+      </Dialog>
+    </div>
   );
 }
 

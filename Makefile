@@ -1,4 +1,4 @@
-.PHONY: wallet help update upgrade init dev chat up down logs check audit test contract e2e alerts eval openapi admin-key web k8s k8s-secrets review wiki
+.PHONY: wallet gateway gateway-token help update upgrade init dev chat up down logs check audit test contract e2e alerts eval openapi admin-key web k8s k8s-secrets review wiki
 # The cluster is always named, so that nothing reaches the wrong one.
 K8S = kubectl --context $(or $(context),$(error say which cluster: context=<name from kubectl config get-contexts>))
 NS = wallet-assistant-$(or $(env),$(error say which environment: env=dev or env=production))
@@ -14,10 +14,15 @@ wallet: ## Only the wallet server, on port 8100
 	cd wallet-mcp && uv run server.py
 up: init uv.lock ## Build and start everything
 	docker compose up -d --build --wait
+gateway: init uv.lock ## The same with an example gateway that signs people in with a JWT, on port 8090
+	uv run --all-extras python scripts/gateway_token.py
+	docker compose -f docker-compose.yml -f docker-compose.gateway.yml up -d --build --wait
+gateway-token: init ## A token for the gateway, for one hour: make gateway-token user=emma.wilson
+	@uv run --all-extras python scripts/gateway_token.py $(or $(user),emma.wilson)
 uv.lock:
 	uv lock
 down: ## Stop, keeping the data
-	docker compose down
+	docker compose -f docker-compose.yml -f docker-compose.gateway.yml down
 logs: ## Follow the application logs
 	docker compose logs -f api worker web
 

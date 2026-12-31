@@ -101,16 +101,42 @@ for item in first.output:
 | In the API of OpenAI | Here |
 |---|---|
 | response, `resp_…` | A run |
-| `conversation`, `previous_response_id` | A thread. Only its last response can be continued |
+| `conversation`, `previous_response_id` | A thread. An older response starts [a new one from there](#branches) |
 | `store: false` | A one-off conversation: nothing is kept, and tools that need approval are left out |
 | `background: true` | The worker does it; ask for it with `GET /v1/responses/{id}`, stop it with `/cancel` |
 | `instructions` | Only at the start of a conversation, with the authority of the user, because the prompt belongs to the agent |
 | `mcp_approval_request` in the output | An operation that waits for the user |
 | `function_call` in the output | A question of the agent (`ask_user`), or [a tool that your client runs](tools.md#tools-that-your-client-runs). Answer with `function_call_output` |
-| `tools` | Only the names of such tools; all others belong to the agent |
-| `text.format` | Not supported; give the agent a `response_schema` |
+| `tools` | Functions that your client runs: those in the settings by name, and [others when that is switched on](tools.md#tools-described-in-the-request). Tools such as `web_search` belong to the agent |
+| `text.format`, and `response_format` in chat completions | `json_schema` and `json_object`, for this one answer |
 
 When several calls wait, answer all of them in one request. The answer goes on in the same response, so it has the same id.
+
+### Answers in a format
+
+```python
+city = {"type": "object", "properties": {"name": {"type": "string"}, "people": {"type": "integer"}}, "required": ["name", "people"]}
+answer = ai.responses.create(model="assistant", input="Where is the Louvre?", text={"format": {"type": "json_schema", "name": "city", "schema": city}})
+```
+
+The agent uses its tools as always, and then delivers the answer as a call that follows the schema. The server checks it and sends it back to the model when it does not fit. It replaces a `response_schema` of the agent for this answer, and a stream carries it in one piece. The schema has to describe an object and may not contain itself; `pattern` is passed on to the model but not checked.
+
+### Branches
+
+Send an older `previous_response_id`, and the server copies the conversation up to that response into a new one, whose id is in `conversation`. The first stays as it is, and either can be deleted without the other. The copy starts with the messages, but the images in them stay with the first conversation, a sandbox starts empty, and files the agent wrote in the conversation are as they are now. The response has to be finished.
+
+### What is different
+
+| | |
+|---|---|
+| Sampling: `temperature`, `max_output_tokens`, `reasoning`, `top_p` | Accepted and ignored; the agent decides. A few of them are settings of a model |
+| `tool_choice` | `auto` or `none` |
+| `store: false` | Tools of the client and approvals need a stored response |
+| `include`, `truncation`, `prompt`, `service_tier` | Ignored |
+| Deleting a response | Not possible; delete the conversation with `DELETE /v1/threads/{id}` |
+| `/v1/conversations` | Use `/v1/threads` |
+| Taking up a broken stream | `GET /v1/runs/{id}/events` with `Last-Event-ID` |
+| `cached_tokens`, `reasoning_tokens`, `annotations` | Always empty; sources are in `GET /v1/runs/{id}` |
 
 ## As a model
 

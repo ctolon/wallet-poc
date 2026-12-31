@@ -15,6 +15,7 @@ from fastapi import Depends, Header, Query, Request, Response
 from fastapi.routing import APIRoute
 from starlette.responses import StreamingResponse
 
+from wallet_assistant.api.gateway import gateway_user
 from wallet_assistant.application.admin import KEY_PREFIX
 from wallet_assistant.application.client_headers import MAX_BYTES, select
 from wallet_assistant.bootstrap import Container
@@ -76,7 +77,14 @@ async def _signed_in(request: Request, c: Container) -> Principal:
     user = headers.get("x-user-id") or None
     if user and (len(user) > 128 or not user.isprintable()):
         raise BadRequest("X-User-Id is not valid")
-    if key and "api_key" in methods:
+    if (
+        "gateway" in methods
+        and not (key and "api_key" in methods)
+        and (found_user := gateway_user(request, c.settings.auth.gateway))
+    ):
+        _from_here(request)
+        principal = found_user
+    elif key and "api_key" in methods:
         found = await c.api_keys.authenticate(key)
         if not found:
             raise Unauthorized("the API key is not valid")

@@ -12,6 +12,7 @@ import pytest
 
 from tests.conftest import IBAN, Client, running
 from tests.integration.test_api import make_agent
+from wallet_assistant.adapters.llm.fake import ScriptedChatModel
 from wallet_assistant.domain.models import Document, Principal, new_id, now
 
 
@@ -22,6 +23,20 @@ def docx(text: str) -> bytes:
     d.add_paragraph(text)
     d.save(out)
     return out.getvalue()
+
+
+async def indexed(api: Client, text: str) -> str:
+    """A knowledge base `base` with the document fees.txt, ready for use."""
+    kb = (await api.http.post("/v1/knowledge-bases", headers=api.admin, json={"name": "base"})).json()["id"]
+    url = f"/v1/knowledge-bases/{kb}/documents"
+    f = (
+        await api.http.post("/v1/files", headers=api.admin, files={"file": ("fees.txt", text.encode())})
+    ).json()
+    await api.http.post(url, headers=api.admin, json={"file_id": f["id"]})
+    async with asyncio.timeout(10):
+        while (await api.http.get(url, headers=api.admin)).json()["data"][0]["status"] != "ready":
+            await asyncio.sleep(0.05)
+    return kb
 
 
 async def test_documents_are_indexed_and_used_in_answers(api: Client, user: str) -> None:
@@ -307,3 +322,20 @@ async def test_a_knowledge_base_has_its_own_way_to_cut(api: Client, monkeypatch:
     assert await api.c.knowledge.search([kb], "pen euros") == []
     await api.http.delete(f"/v1/knowledge-bases/{kb}", headers=api.admin)
     assert await api.c.knowledge._words.search([kb], "pen month", 50) == []
+
+
+async def test_documents_read_as_files_are_text_of_strangers(make_settings: Any, user: str) -> None:
+    async with running(make_settings(hitl={"policy": "none", "untrusted": ["search_knowledge"]})) as own:
+        for files, offered in ((False, True), (True, False)):
+            agent = await make_agent(
+                own, files="scratch", tools=["send_message"], knowledge_files=files, knowledge_base_ids=[]
+            )
+            ScriptedChatModel.offered.clear()
+            run = await own.c.runs.create(
+                Principal("cli", "cli", frozenset({"admin"}), user),
+                agent["slug"],
+                [{"role": "user", "content": "hello"}],
+                ephemeral=True,
+            )
+            await own.c.runs.start_inline(run.id)
+            assert any("send_message" in x for x in ScriptedChatModel.offered) == offered

@@ -70,13 +70,13 @@ agent_versions = _table(
 
 threads = _table(
     "threads", _text("user_id"), _text("agent_id", sa.ForeignKey("agents.id")), _secret("title", null=True),
-    sa.Column("metadata", Json, nullable=False), sa.Column("ephemeral", sa.Boolean, nullable=False), sa.Column("exposed", sa.Boolean, nullable=False),
+    sa.Column("metadata", Json, nullable=False), sa.Column("ephemeral", sa.Boolean, nullable=False), sa.Column("exposed", sa.Boolean, nullable=False), _text("branched_from", null=True, index=True),
     sa.Column("updated_at", TS, nullable=False), sa.Index(None, "user_id", "created_at"), sa.Index(None, "updated_at"),
 )  # fmt: skip
 
 runs = _table(
     "runs", _text("thread_id", sa.ForeignKey("threads.id", ondelete="CASCADE")), _text("agent_id", sa.ForeignKey("agents.id")),
-    sa.Column("agent_version", sa.Integer, nullable=False), _text("user_id"), _text("status"), _secret("input"), _secret("output", null=True), _secret("client_headers", null=True), _secret("system_prompt", null=True), _groups(),
+    sa.Column("agent_version", sa.Integer, nullable=False), _text("user_id"), _text("status"), _secret("input"), _secret("output", null=True), _secret("client_headers", null=True), _secret("system_prompt", null=True), _secret("request", null=True), _groups(),
     sa.Column("error", Json), sa.Column("usage", Json, nullable=False), sa.Column("sources", Json, nullable=False, server_default="[]", info={"sealed": True}), sa.Column("metadata", Json, nullable=False),
     sa.Column("ephemeral", sa.Boolean, nullable=False), sa.Column("cancel_requested", sa.Boolean, nullable=False), *_lease(),
     sa.Column("started_at", TS), sa.Column("finished_at", TS), sa.Column("token_limit", sa.Integer), sa.Index(None, "user_id", "created_at"), sa.Index(None, "status", "lease_until"),
@@ -169,6 +169,17 @@ knowledge_bases = _table(
     sa.Column("chunks", Json, nullable=False),
     sa.Column("search", Json, nullable=False),
 )
+artifacts = _table(
+    "artifacts", _text("user_id", index=True), _text("thread_id", sa.ForeignKey("threads.id", ondelete="CASCADE")), _text("path"), _text("content_type"),
+    sa.Column("size", sa.BigInteger, nullable=False), sa.Column("updated_at", TS, nullable=False), sa.UniqueConstraint("thread_id", "path"),
+)  # fmt: skip
+skill_proposals = _table(
+    "skill_proposals", _text("user_id", index=True), _text("agent_id"), _text("name"), _secret("text"), _text("status"), _text("decided_by", null=True),
+    sa.Column("decided_at", TS), sa.Index(None, "status", "created_at"),
+)  # fmt: skip
+run_contents = _table(  # see adapters/queue/contents.py
+    "run_contents", _text("run_id", index=True), sa.Column("data", sa.LargeBinary, nullable=True), sa.Index(None, "created_at"),
+)  # fmt: skip
 files = _table(
     "files", _text("owner", index=True), _text("filename"), _text("content_type"), sa.Column("size", sa.BigInteger, nullable=False), _text("sha256"),
 )  # fmt: skip

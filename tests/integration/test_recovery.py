@@ -10,7 +10,17 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 
-from tests.conftest import EMAIL, IBAN, KEY, Client, postgres_only, running, sse, steps_engine
+from tests.conftest import (
+    EMAIL,
+    IBAN,
+    KEY,
+    Client,
+    not_in_workflows,
+    postgres_only,
+    running,
+    sse,
+    steps_engine,
+)
 from tests.integration.test_runs import messenger, resume, sent, start_send
 from wallet_assistant.adapters.llm.fake import ScriptedChatModel
 from wallet_assistant.application import actions
@@ -477,6 +487,7 @@ async def test_a_run_ends_at_its_token_limit(make_settings: Any, user: str) -> N
         assert run["status"] == "failed" and run["error"]["code"] == "quota_exceeded"
 
 
+@not_in_workflows
 async def test_a_death_between_the_answer_and_its_checkpoint_loses_nothing(
     api: Client, user: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

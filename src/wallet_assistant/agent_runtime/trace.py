@@ -20,6 +20,15 @@ LONGEST = 20_000
 report: ContextVar[Callable[[RunEvent], None] | None] = ContextVar("report", default=None)
 """Where parts that only see a tool call send events of the run."""
 
+counts: ContextVar[Callable[[RunEvent], None] | None] = ContextVar("counts", default=None)
+"""Who adds up what the models of a run use. Empty where somebody else does."""
+
+
+def used(given: int, written: int) -> None:
+    """After a request to a model that the events of the agent do not show, such as a judge or whoever writes the summary."""
+    if send := counts.get():
+        send(RunEvent("usage", {"input_tokens": given, "output_tokens": written, "model_calls": 1}))
+
 
 class Progress(Protocol):
     async def __call__(self, progress: float, total: float | None, message: str | None) -> None: ...

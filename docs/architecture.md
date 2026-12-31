@@ -57,7 +57,7 @@ The second rule is what makes the use cases testable without services, and the t
 | `domain` | Entities as plain dataclasses, the states of a run, errors with their HTTP status, detection of personal data |
 | `application` | `runs.py` (life of a run), `actions.py` (ledger of changes), `threads.py`, `agents.py`, `knowledge.py`, `passages.py`, `sources.py`, `schedules.py`, `messages.py` (between conversations), `recall.py` (search in earlier ones), `audit.py`, `admin.py`, and the interfaces in `ports` |
 | `adapters` | One folder or module per port. `registry.py` maps the name in the configuration to a class |
-| `agent_runtime` | `runtime.py` (executes and resumes), `harness.py` (assembles an agent), `config.py` (what a definition may contain), `model.py` (masking and fallback), `approvals.py`, `commands.py`, `instructions.py`, `guards/`, `guardrails.py`, `context/`, `plugins.py`, `tools/`, `sandbox/` |
+| `agent_runtime` | `runtime.py` (executes and resumes), `harness.py` (assembles an agent), `config.py` (what a definition may contain), `model.py` (masking and fallback), `approvals.py`, `commands.py`, `instructions.py`, `guards/`, `guardrails.py`, `context/`, `plugins.py`, `extras.py` (the optional parts), `budget.py` (the limit of tokens), `flows/`, `tools/`, `sandbox/`, `workflows.py` and `durable.py` ([an agent as a workflow](temporal.md)) |
 | `api` | `main.py` builds the application, `deps.py` signs callers in, `protection.py` limits bodies and sets headers, one router per part of the API |
 | `worker` | `main.py` takes jobs, `periodic.py` holds what repeats |
 | `config` | `settings.py`: every setting with its default and the check before production. `profiles/`: ready sets of settings |
@@ -140,7 +140,7 @@ sequenceDiagram
 
 - The **outbox** closes the gap between database and queue: a run that was saved is published, even if the process dies right after the commit.
 - Only ids travel through the queue, never the text of a conversation.
-- `invoke` and `stream` skip outbox and queue. The API claims the run and executes it in its own process. If the client disconnects, the run goes on. With `queue.temporal_mode: steps` they take the same way as a background run.
+- `invoke` and `stream` skip outbox and queue. The API claims the run and executes it in its own process. If the client disconnects, the run goes on. With `queue.temporal_mode: steps` or `workflow` they take the same way as a background run.
 
 ## When a process dies
 

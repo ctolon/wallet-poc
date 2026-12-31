@@ -59,6 +59,7 @@ ABOUT: dict[str, dict[str, tuple[str, dict[str, str]]]] = {
                 "metadata": "What the client wants to keep with it",
                 "ephemeral": "One-off: deleted after the answer",
                 "exposed": "It has read text of strangers, so `hitl.untrusted` applies",
+                "branched_from": "The conversation it is a copy of, a row of `threads`",
                 "updated_at": "Last message; `retention.conversation_days` counts from here",
             },
         ),
@@ -74,6 +75,7 @@ ABOUT: dict[str, dict[str, tuple[str, dict[str, str]]]] = {
                 "output": "The answer",
                 "client_headers": "Headers that tools may pass on. Emptied when the run ends",
                 "system_prompt": "Replaces the agent's own prompt for this answer",
+                "request": "What the request asked for besides: a schema for the answer, tools of the client, and what the response repeats",
                 "groups": "Groups of the user when the run started",
                 "error": "`code` and `message` of a failed run",
                 "usage": "Tokens and requests, by name",
@@ -176,8 +178,8 @@ ABOUT: dict[str, dict[str, tuple[str, dict[str, str]]]] = {
             },
         ),
         "subagent_states": (
-            "Subagents that wait for an approval. Deleted when the run ends.",
-            {"id": "The call that started the subagent", "thread_id": "The conversation, a row of `threads`", "content": "Its messages and its waiting calls"},
+            "Subagents that wait for an approval, and how far graph flows are. Deleted when the run ends.",
+            {"id": "The call that started the subagent or the flow", "thread_id": "The conversation, a row of `threads`", "content": "Its messages and waiting calls, or the step and state of the flow"},
         ),
         "agent_files": (
             "Files that agents write, and their plans. Can be moved out with `persistence.agent_files`.",
@@ -225,6 +227,17 @@ ABOUT: dict[str, dict[str, tuple[str, dict[str, str]]]] = {
                 "content_type": "Such as `application/pdf`",
                 "size": "Bytes",
                 "sha256": "Fingerprint of the content",
+            },
+        ),
+        "artifacts": (
+            "A file that an agent made as a result. The content is in the file storage.",
+            {
+                "user_id": USER,
+                "thread_id": "The conversation it was made in",
+                "path": "Its path under `/artifacts`",
+                "content_type": "Such as `text/csv`",
+                "size": "Bytes",
+                "updated_at": "Last change",
             },
         ),
         "documents": (
@@ -375,6 +388,25 @@ ABOUT: dict[str, dict[str, tuple[str, dict[str, str]]]] = {
         ),
     },
     "Settings and skills": {
+        "run_contents": (
+            "Large pieces of conversations that Temporal only has a reference to. Used with `queue.temporal_mode: workflow`, see temporal.md.",
+            {
+                "run_id": "The run whose workflow uses it.",
+                "data": "Encrypted. Empty when `queue.contents` is `storage`: then the piece is in the file storage under `runs/<id>`.",
+            },
+        ),
+        "skill_proposals": (
+            "Skills that agents proposed with `propose_skill`.",
+            {
+                "user_id": "The user in whose conversation it was written",
+                "agent_id": "The agent that wrote it",
+                "name": "Name of the skill",
+                "text": "The whole SKILL.md",
+                "status": "`pending`, `approved` or `rejected`",
+                "decided_by": "The administrator",
+                "decided_at": "When they decided",
+            },
+        ),
         "live_config": (
             "Every version of what was changed while the application ran.",
             {

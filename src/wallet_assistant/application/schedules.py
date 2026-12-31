@@ -18,11 +18,15 @@ from wallet_assistant.domain.models import Principal, Schedule, Scope, now
 log = logging.getLogger(__name__)
 
 
-def next_time(cron: str, timezone: str, after: datetime) -> datetime:
+def _zone(name: str) -> ZoneInfo:
     try:
-        zone = ZoneInfo(timezone)
+        return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError):
-        raise ValidationFailed(f"unknown timezone '{timezone}'") from None
+        raise ValidationFailed(f"unknown timezone '{name}'") from None
+
+
+def next_time(cron: str, timezone: str, after: datetime) -> datetime:
+    zone = _zone(timezone)
     if len(cron.split()) != 5:
         raise ValidationFailed("cron needs five fields: minute hour day month weekday")
     try:
@@ -37,17 +41,37 @@ class ScheduleService:
     ) -> None:
         self._uow, self._runs, self._max, self._days = uow, runs, max_per_user, days
 
-    async def create(self, p: Principal, agent_ref: str, cron: str, timezone: str, text: str) -> Schedule:
-        user, first = user_of(p), next_time(cron, timezone, now())
+    async def create(
+        self,
+        p: Principal,
+        agent_ref: str,
+        cron: str,
+        timezone: str,
+        text: str,
+        at: datetime | None = None,
+        id: str | None = None,
+    ) -> Schedule:
+        """At the times of `cron`, or once `at` a time. With an `id` that is there already nothing new is made."""
+        user = user_of(p)
+        if bool(cron) == bool(at):
+            raise ValidationFailed("give either a cron expression or one time")
+        if at and at.tzinfo is None:
+            at = at.replace(tzinfo=_zone(timezone))
+        if at and at <= now():
+            raise ValidationFailed("this time has passed")
+        first = at or next_time(cron, timezone, now())
         async with self._uow() as uow:
             agent = await find_agent(uow, agent_ref, p)
             await uow.lock(f"schedules:{user}")
+            if id and (known := await uow.schedules.get(id, user_id=user)):
+                return known
             most = self._max()
             if len(await uow.schedules.find(limit=most, user_id=user)) >= most:
                 raise Conflict(f"a user can have at most {most} schedules")
-            entry = await uow.schedules.add(
-                Schedule(user, agent.id, cron, timezone, text, first, groups=p.member_of)
-            )
+            entry = Schedule(user, agent.id, cron, timezone, text, first, groups=p.member_of)
+            if id:
+                entry.id = id
+            entry = await uow.schedules.add(entry)
             await uow.commit()
         return entry
 
@@ -63,8 +87,11 @@ class ScheduleService:
             changes: dict[str, Any] = {"enabled": enabled}
             if enabled:
                 await find_agent(uow, entry.agent_id, p)
+                if not entry.cron and entry.next_run_at <= now():
+                    raise Conflict("its time has passed")
+                following = next_time(entry.cron, entry.timezone, now()) if entry.cron else entry.next_run_at
                 changes |= {
-                    "next_run_at": next_time(entry.cron, entry.timezone, now()),
+                    "next_run_at": following,
                     "confirmed_at": now(),
                     "groups": p.member_of,
                     "last_error": None,
@@ -103,7 +130,11 @@ class ScheduleService:
                 mine = await uow.schedules.cas(
                     entry.id,
                     {"enabled": True, "next_run_at": entry.next_run_at},
-                    next_run_at=next_time(entry.cron, entry.timezone, now()),
+                    **(
+                        {"next_run_at": next_time(entry.cron, entry.timezone, now())}
+                        if entry.cron
+                        else {"enabled": False}
+                    ),
                 )
                 await uow.commit()
             if not mine:

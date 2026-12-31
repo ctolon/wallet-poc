@@ -57,9 +57,10 @@ flowchart LR
 1. Stop everything that writes, and put `encryption_key` and `api_key_pepper` back into `deploy/secrets`.
 
    ```sh
-   docker compose stop api worker
+   docker compose stop api worker     # with docker-compose.workers.yml also worker-documents, worker-webhooks and worker-scheduler
    ```
 
+   In Kubernetes switch off the automatic sync of Argo CD first, which would start everything again, and delete the autoscalers. Then `kubectl scale deployment --all --replicas=0`. After the restore run the job `migrate` again and switch the sync on: it brings back the rest.
 2. Restore into an empty database. Do not restore over the old one: rename it and look at it later.
 
    ```sh

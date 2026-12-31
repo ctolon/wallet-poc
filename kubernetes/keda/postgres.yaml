@@ -1,0 +1,56 @@
+# Asks the database. The user of this connection needs nothing but SELECT on the tables below.
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata: { name: keda-postgres }
+spec: { secretTargetRef: [{ parameter: connection, name: keda-postgres, key: connection }] } # postgresql://keda:...@host:5432/wallet_assistant
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: { name: worker-runs }
+spec:
+  scaleTargetRef: { name: worker-runs }
+  pollingInterval: 15
+  cooldownPeriod: 300
+  minReplicaCount: 1 # with 0 the first job after a quiet time waits for a pod to start
+  maxReplicaCount: 10
+  fallback: { failureThreshold: 3, replicas: 2 } # when the source does not answer
+  triggers:
+    - type: postgresql
+      authenticationRef: { name: keda-postgres }
+      metadata:
+        query: "SELECT count(*) FROM runs WHERE status IN ('queued', 'running')"
+        targetQueryValue: "12" # jobs of one pod; below runs.worker_concurrency, which is 16
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: { name: worker-documents }
+spec:
+  scaleTargetRef: { name: worker-documents }
+  pollingInterval: 15
+  cooldownPeriod: 300
+  minReplicaCount: 1 # with 0 the first job after a quiet time waits for a pod to start
+  maxReplicaCount: 10
+  fallback: { failureThreshold: 3, replicas: 2 } # when the source does not answer
+  triggers:
+    - type: postgresql
+      authenticationRef: { name: keda-postgres }
+      metadata:
+        query: "SELECT count(*) FROM documents WHERE status IN ('queued', 'running')"
+        targetQueryValue: "12" # jobs of one pod; below runs.worker_concurrency, which is 16
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: { name: worker-webhooks }
+spec:
+  scaleTargetRef: { name: worker-webhooks }
+  pollingInterval: 15
+  cooldownPeriod: 300
+  minReplicaCount: 1 # with 0 the first job after a quiet time waits for a pod to start
+  maxReplicaCount: 10
+  fallback: { failureThreshold: 3, replicas: 2 } # when the source does not answer
+  triggers:
+    - type: postgresql
+      authenticationRef: { name: keda-postgres }
+      metadata:
+        query: "SELECT count(*) FROM webhook_deliveries WHERE status IN ('queued', 'running')"
+        targetQueryValue: "12" # jobs of one pod; below runs.worker_concurrency, which is 16

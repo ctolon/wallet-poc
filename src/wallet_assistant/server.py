@@ -70,4 +70,5 @@ def serve(app: str, settings: Settings) -> None:
     uvicorn.run(
         app, factory=True, host=api.host, port=api.port, workers=s.processes, loop=s.loop, backlog=s.backlog, timeout_keep_alive=s.keep_alive_seconds,
         limit_concurrency=s.max_connections, log_config=None, timeout_graceful_shutdown=grace,
+        proxy_headers="gateway" not in settings.auth.methods,  # api/gateway.py does it then, after it has seen the real address
     )  # fmt: skip

@@ -1204,6 +1204,59 @@
     }
    }
   },
+  "/v1/threads/{thread_id}/branch": {
+   "post": {
+    "tags": [
+     "threads"
+    ],
+    "summary": "Branch Thread",
+    "description": "A new conversation that begins with this one, up to the given run. This one stays as it is.",
+    "operationId": "branch_thread_v1_threads__thread_id__branch_post",
+    "parameters": [
+     {
+      "name": "thread_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Thread Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ThreadBranch"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ThreadOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/v1/threads/{thread_id}/state": {
    "get": {
     "tags": [
@@ -1333,6 +1386,159 @@
         }
        }
       }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/artifacts": {
+   "get": {
+    "tags": [
+     "artifacts"
+    ],
+    "summary": "List Artifacts",
+    "description": "Files that agents made for the user.",
+    "operationId": "list_artifacts_v1_artifacts_get",
+    "parameters": [
+     {
+      "name": "thread_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Thread Id"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "minimum": 1,
+       "default": 20,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Cursor"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_ArtifactOut_"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/artifacts/{artifact_id}/content": {
+   "get": {
+    "tags": [
+     "artifacts"
+    ],
+    "summary": "Download Artifact",
+    "operationId": "download_artifact_v1_artifacts__artifact_id__content_get",
+    "parameters": [
+     {
+      "name": "artifact_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Artifact Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/artifacts/{artifact_id}": {
+   "delete": {
+    "tags": [
+     "artifacts"
+    ],
+    "summary": "Delete Artifact",
+    "operationId": "delete_artifact_v1_artifacts__artifact_id__delete",
+    "parameters": [
+     {
+      "name": "artifact_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Artifact Id"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
      },
      "422": {
       "description": "Validation Error",
@@ -2206,6 +2412,180 @@
     "responses": {
      "204": {
       "description": "Successful Response"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/admin/skill-proposals": {
+   "get": {
+    "tags": [
+     "live configuration"
+    ],
+    "summary": "List Proposals",
+    "description": "Skills that agents wrote. Read the text: once approved, agents follow it.",
+    "operationId": "list_proposals_v1_admin_skill_proposals_get",
+    "parameters": [
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "pending",
+          "approved",
+          "rejected"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Status"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 100,
+       "minimum": 1,
+       "default": 20,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Cursor"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response List Proposals V1 Admin Skill Proposals Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/admin/skill-proposals/{proposal_id}/approve": {
+   "post": {
+    "tags": [
+     "live configuration"
+    ],
+    "summary": "Approve Proposal",
+    "description": "Saves the skill and gives it to the agent that proposed it, as a new version of that agent.",
+    "operationId": "approve_proposal_v1_admin_skill_proposals__proposal_id__approve_post",
+    "parameters": [
+     {
+      "name": "proposal_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Proposal Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Approve Proposal V1 Admin Skill Proposals  Proposal Id  Approve Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/admin/skill-proposals/{proposal_id}/reject": {
+   "post": {
+    "tags": [
+     "live configuration"
+    ],
+    "summary": "Reject Proposal",
+    "operationId": "reject_proposal_v1_admin_skill_proposals__proposal_id__reject_post",
+    "parameters": [
+     {
+      "name": "proposal_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Proposal Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response Reject Proposal V1 Admin Skill Proposals  Proposal Id  Reject Post"
+        }
+       }
+      }
      },
      "422": {
       "description": "Validation Error",
@@ -3602,7 +3982,7 @@
      "openai"
     ],
     "summary": "Create Response",
-    "description": "Stored unless `store` is false; go on with `previous_response_id` or `conversation`. A call that waits for the user comes\nback as `mcp_approval_request`, a question or a tool of the client as `function_call`. Send the answers as `input`, with\n`previous_response_id`: the same response then goes on.",
+    "description": "Stored unless `store` is false; go on with `previous_response_id` or `conversation`. A call that waits for the user comes\nback as `mcp_approval_request`, a question or a tool of the client as `function_call`. Send the answers as `input`, with\n`previous_response_id`: the same response then goes on. An older `previous_response_id` starts a new conversation from there.",
     "operationId": "create_response_v1_responses_post",
     "requestBody": {
      "content": {
@@ -3663,6 +4043,64 @@
          "type": "object",
          "additionalProperties": true,
          "title": "Response Get Response V1 Responses  Response Id  Get"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/responses/{response_id}/input_items": {
+   "get": {
+    "tags": [
+     "openai"
+    ],
+    "summary": "List Input Items",
+    "operationId": "list_input_items_v1_responses__response_id__input_items_get",
+    "parameters": [
+     {
+      "name": "response_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Response Id"
+      }
+     },
+     {
+      "name": "order",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "enum": [
+        "asc",
+        "desc"
+       ],
+       "type": "string",
+       "default": "desc",
+       "title": "Order"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": true,
+         "title": "Response List Input Items V1 Responses  Response Id  Input Items Get"
         }
        }
       }
@@ -5222,6 +5660,51 @@
     ],
     "title": "ApprovalStatus"
    },
+   "ArtifactOut": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "thread_id": {
+      "type": "string",
+      "title": "Thread Id"
+     },
+     "path": {
+      "type": "string",
+      "title": "Path"
+     },
+     "content_type": {
+      "type": "string",
+      "title": "Content Type"
+     },
+     "size": {
+      "type": "integer",
+      "title": "Size"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "thread_id",
+     "path",
+     "content_type",
+     "size",
+     "created_at",
+     "updated_at"
+    ],
+    "title": "ArtifactOut"
+   },
    "AssistantMessage": {
     "properties": {
      "subagentRunId": {
@@ -5504,6 +5987,11 @@
       "type": "boolean",
       "title": "Speech"
      },
+     "artifacts": {
+      "type": "boolean",
+      "title": "Artifacts",
+      "description": "Agents may leave files for the user, see /v1/artifacts"
+     },
      "debug": {
       "type": "boolean",
       "title": "Debug",
@@ -5517,6 +6005,7 @@
      "max_image_mb",
      "transcription",
      "speech",
+     "artifacts",
      "debug"
     ],
     "title": "Capabilities"
@@ -5574,6 +6063,18 @@
        }
       ],
       "title": "N"
+     },
+     "response_format": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Response Format"
      }
     },
     "type": "object",
@@ -7089,6 +7590,35 @@
     ],
     "title": "Page[ApprovalOut]"
    },
+   "Page_ArtifactOut_": {
+    "properties": {
+     "data": {
+      "items": {
+       "$ref": "#/components/schemas/ArtifactOut"
+      },
+      "type": "array",
+      "title": "Data"
+     },
+     "next_cursor": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next Cursor",
+      "description": "Pass as `cursor` for the next page; null on the last one"
+     }
+    },
+    "type": "object",
+    "required": [
+     "data",
+     "next_cursor"
+    ],
+    "title": "Page[ArtifactOut]"
+   },
    "Page_AuditEntry_": {
     "properties": {
      "data": {
@@ -7481,6 +8011,21 @@
        }
       ],
       "title": "Tools"
+     },
+     "tool_choice": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tool Choice"
      },
      "text": {
       "anyOf": [
@@ -8053,9 +8598,23 @@
       "type": "string",
       "title": "Cron",
       "description": "Five fields: minute hour day month weekday",
+      "default": "",
       "examples": [
        "0 9 * * 1-5"
       ]
+     },
+     "at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "At",
+      "description": "Instead of cron: once, at this time"
      },
      "timezone": {
       "type": "string",
@@ -8075,7 +8634,6 @@
     "type": "object",
     "required": [
      "agent",
-     "cron",
      "input"
     ],
     "title": "ScheduleCreate"
@@ -8689,6 +9247,27 @@
     ],
     "title": "TextPart",
     "description": "A text part."
+   },
+   "ThreadBranch": {
+    "properties": {
+     "run_id": {
+      "type": "string",
+      "title": "Run Id",
+      "description": "The last answer that the new conversation keeps"
+     },
+     "before": {
+      "type": "boolean",
+      "title": "Before",
+      "description": "Leave this run out as well, to ask its question again in other words",
+      "default": false
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "run_id"
+    ],
+    "title": "ThreadBranch"
    },
    "ThreadCreate": {
     "properties": {

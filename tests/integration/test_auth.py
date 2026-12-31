@@ -256,3 +256,34 @@ async def test_the_provider_is_asked_about_opaque_tokens() -> None:
     with pytest.raises(Unavailable):
         await one.authenticate("new")
     await one.close()
+
+
+async def test_a_gateway_names_the_user(make_settings: Any, user: str) -> None:
+    gateway = {"addresses": ["10.0.3.0/24"], "groups_header": "X-Groups", "secret": "between-us"}
+    async with running(
+        make_settings(auth={"methods": ["api_key", "gateway"], "gateway": gateway}), worker=False
+    ) as api:
+
+        async def ask(address: str, *headers: tuple[str, str]) -> httpx.Response:
+            transport = httpx.ASGITransport(api.app, client=(address, 1234))
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+                return await http.get("/v1/threads", headers=[*headers])
+
+        name, secret = ("X-User-Id", user), ("X-Gateway-Secret", "between-us")
+        assert (await ask("10.0.3.7", name, secret, ("X-Groups", "staff, *"))).status_code == 200
+        assert (await ask("10.0.4.7", name, secret)).status_code == 401  # comes from elsewhere
+        assert (await ask("10.0.4.7", name, secret, ("X-Forwarded-For", "10.0.3.7"))).status_code == 401
+        assert (await ask("10.0.3.7", name)).status_code == 401
+        assert (await ask("10.0.3.7", name, ("X-User-Id", "root"), secret)).status_code == 400
+        assert (await ask("10.0.3.7", secret)).status_code == 401  # names nobody
+        transport = httpx.ASGITransport(api.app, client=("10.0.3.7", 1))
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+            assert (await http.get("/v1/admin/audit-logs", headers=[name, secret])).status_code == 403
+        assert (
+            await api.http.get("/v1/threads", headers=api.as_(user))
+        ).status_code == 200  # keys still work
+
+
+def test_a_gateway_needs_addresses(make_settings: Any) -> None:
+    with pytest.raises(ValueError, match="addresses"):
+        make_settings(auth={"methods": ["gateway"]})

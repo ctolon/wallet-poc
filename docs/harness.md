@@ -12,6 +12,7 @@ A model only produces text and tool calls. Everything else that makes an agent, 
 - [Files and skills](#files-and-skills)
 - [Running code](#running-code)
 - [Memory](#memory)
+- [Agents that write code for themselves](#agents-that-write-code-for-themselves)
 - [Guardrails](#guardrails)
 - [Limits](#limits)
 - [Checkpoints](#checkpoints)
@@ -96,6 +97,20 @@ Each part is a capability. `Harness.capabilities()` returns ours, `runtime.py` a
 | `Skills` | `skills` | Announces the skills and loads them |
 | `Toolset` | `code_interpreter: [javascript]` | The tool `run_javascript` |
 | `Planning` | `planning` | The to-do list, saved with the conversation |
+| `RepairToolArguments` | `repair_calls` | Puts broken JSON of a call right before it is refused |
+| `PromptInjectionDefender` | `scan_tool_results` | Withholds tool results that look like an attack |
+| `ToolCallJudge` | `judge_calls` | A second model blocks risky calls. After the approval of the user, never in place of it |
+| `BackgroundTools` | `background_tools` | Slow reading tools run on while the agent goes on |
+| `AdaptiveReasoning` | `adaptive_thinking` | Thinks more for hard steps and less for easy ones |
+| `ReportRemainingBudget`, `ReportStaleFiles` | `tell_budget`, `stale_files` | Tell the model what is left, and which file has changed since it was read |
+| `ModelRouter` | `routes` | Chooses the model for each answer |
+| `Advisor` | `advisor` | Lets the agent ask a stronger model |
+| `TrajectoryJudge` | `watch_every`, `watch_instructions` | A second model looks every few steps whether the work still leads to the goal |
+| `SystemReminders` | `reminders`, `remind_every` | Repeats rules in long runs |
+| `WorkLog` | `work_log` | A log of the work that survives summaries |
+| `PlanMode` | `plan_mode` | Only reads until the user has approved the plan |
+| `RequireVerification`, `SmartSearch` | `verify_commands`, `smart_search` | No end before the tests ran; search in code by meaning |
+| `CapabilityCreation`, `DynamicOutput` | `writes_capabilities`, `writes_answer_formats` | The agent writes Python for itself, see [below](#agents-that-write-code-for-themselves) |
 | your plugins | `plugins` | In the order of the list |
 | `SubAgents` | `subagents`, `general_purpose_subagent` | The tool `task` |
 | `DynamicWorkflow` | `delegation_scripts` | The tool `run_workflow`: a script that starts subagents |
@@ -337,6 +352,18 @@ sequenceDiagram
 ```
 
 The search runs in the process, because messages are encrypted in the database and cannot be indexed there. It looks only at finished answers. Words, dates and meaning: [memory.md](memory.md#earlier-conversations). All of it is limited to the user of the run. An agent has these tools only if its `tools` name them. More kinds of notes, such as episodes, are off by default. Which kind to use, several at once, and one of your own: [memory.md](memory.md).
+
+## Agents that write code for themselves
+
+`writes_capabilities` lets an agent write a capability, a piece of Python that changes how it works from then on. `writes_answer_formats` lets it write the class its answer has to follow. **This code runs in the process of the application, not in a sandbox. It can read every secret and every table the process can.** So all of these must hold:
+
+1. `features.agent_code` is on. In production `allow_agent_code` as well, or the application does not start.
+2. The answer is for somebody with the scope `agents:write`. For everybody else the tools do not exist.
+3. That person approves each piece of code. No setting and no agent can switch this question off.
+
+What was approved is kept under `agents.code_folder`, one folder for each agent, and counts for every user of that agent. API and workers need the same folder. To take something back, tell the agent to switch it off, or delete the file.
+
+For calculations use the code interpreter, and for programs the sandbox: both are made for code nobody has read.
 
 ## Guardrails
 

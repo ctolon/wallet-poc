@@ -97,9 +97,10 @@ A conversation.
 | `metadata` | jsonb | no | What the client wants to keep with it. |
 | `ephemeral` | boolean | no | One-off: deleted after the answer. |
 | `exposed` | boolean | no | It has read text of strangers, so `hitl.untrusted` applies. |
+| `branched_from` | text | yes | The conversation it is a copy of, a row of `threads`. |
 | `updated_at` | timestamp with time zone | no | Last message; `retention.conversation_days` counts from here. |
 
-Indexes: `updated_at`; `user_id`, `created_at`.
+Indexes: `branched_from`; `updated_at`; `user_id`, `created_at`.
 
 #### runs
 
@@ -118,6 +119,7 @@ One answer: from the message of the user to the end of the agent's work. At most
 | `output` | text | yes | The answer. **Encrypted.** |
 | `client_headers` | text | yes | Headers that tools may pass on. Emptied when the run ends. **Encrypted.** |
 | `system_prompt` | text | yes | Replaces the agent's own prompt for this answer. **Encrypted.** |
+| `request` | text | yes | What the request asked for besides: a schema for the answer, tools of the client, and what the response repeats. **Encrypted.** |
 | `groups` | text[] | no | Groups of the user when the run started. |
 | `error` | jsonb | yes | `code` and `message` of a failed run. |
 | `usage` | jsonb | no | Tokens and requests, by name. |
@@ -274,14 +276,14 @@ Indexes: `thread_id`, `scope`, `seq`.
 
 #### subagent_states
 
-Subagents that wait for an approval. Deleted when the run ends.
+Subagents that wait for an approval, and how far graph flows are. Deleted when the run ends.
 
 | Column | Type | Empty | Meaning |
 |---|---|---|---|
-| `id` | text | no | The call that started the subagent. |
+| `id` | text | no | The call that started the subagent or the flow. |
 | `created_at` | timestamp with time zone | no | When the row was written. |
 | `thread_id` | text | no | The conversation, a row of `threads`. |
-| `content` | text | no | Its messages and its waiting calls. **Encrypted.** |
+| `content` | text | no | Its messages and waiting calls, or the step and state of the flow. **Encrypted.** |
 
 Indexes: `thread_id`.
 
@@ -351,6 +353,7 @@ Indexes: `user_id`.
 
 ```mermaid
 erDiagram
+  threads ||--o{ artifacts : thread_id
   knowledge_bases ||--o{ documents : knowledge_base_id
   files ||--o{ documents : file_id
   documents ||--o{ passages : document_id
@@ -385,6 +388,25 @@ An uploaded file. The content is in the file storage under `files/<id>`.
 | `sha256` | text | no | Fingerprint of the content. |
 
 Indexes: `owner`.
+
+#### artifacts
+
+A file that an agent made as a result. The content is in the file storage.
+
+| Column | Type | Empty | Meaning |
+|---|---|---|---|
+| `id` | text | no | Time-ordered UUID (version 7), so new rows are at the end of the index. |
+| `created_at` | timestamp with time zone | no | When the row was written. |
+| `user_id` | text | no | Whose it is, as the sign-in or the client names the user. |
+| `thread_id` | text | no | The conversation it was made in → `threads.id`, deleted with it. |
+| `path` | text | no | Its path under `/artifacts`. |
+| `content_type` | text | no | Such as `text/csv`. |
+| `size` | bigint | no | Bytes. |
+| `updated_at` | timestamp with time zone | no | Last change. |
+
+Unique: `thread_id`, `path`.
+
+Indexes: `user_id`.
 
 #### documents
 
@@ -638,6 +660,37 @@ Answers to requests with `Idempotency-Key`, so that a repeated one is not done t
 Indexes: `created_at`; `user_id`.
 
 ### Settings and skills
+
+#### run_contents
+
+Large pieces of conversations that Temporal only has a reference to. Used with `queue.temporal_mode: workflow`, see temporal.md.
+
+| Column | Type | Empty | Meaning |
+|---|---|---|---|
+| `id` | text | no | Time-ordered UUID (version 7), so new rows are at the end of the index. |
+| `created_at` | timestamp with time zone | no | When the row was written. |
+| `run_id` | text | no | The run whose workflow uses it.. |
+| `data` | bytea | yes | Encrypted. Empty when `queue.contents` is `storage`: then the piece is in the file storage under `runs/<id>`.. |
+
+Indexes: `created_at`; `run_id`.
+
+#### skill_proposals
+
+Skills that agents proposed with `propose_skill`.
+
+| Column | Type | Empty | Meaning |
+|---|---|---|---|
+| `id` | text | no | Time-ordered UUID (version 7), so new rows are at the end of the index. |
+| `created_at` | timestamp with time zone | no | When the row was written. |
+| `user_id` | text | no | The user in whose conversation it was written. |
+| `agent_id` | text | no | The agent that wrote it. |
+| `name` | text | no | Name of the skill. |
+| `text` | text | no | The whole SKILL.md. **Encrypted.** |
+| `status` | text | no | `pending`, `approved` or `rejected`. |
+| `decided_by` | text | yes | The administrator. |
+| `decided_at` | timestamp with time zone | yes | When they decided. |
+
+Indexes: `status`, `created_at`; `user_id`.
 
 #### live_config
 

@@ -11,6 +11,11 @@ groups:
         for: 1m
         labels: { severity: critical }
         annotations: { summary: "The API or worker is not reachable." }
+      - alert: SchedulerGone
+        expr: absent(agentburst_dependency_up)
+        for: 3m
+        labels: { severity: critical }
+        annotations: { summary: "No worker with the role `scheduler`: no job reaches the queue." }
       - alert: DependencyDown
         expr: min by (name) (agentburst_dependency_up) == 0
         for: 1m

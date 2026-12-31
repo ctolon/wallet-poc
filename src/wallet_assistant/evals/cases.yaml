@@ -14,6 +14,20 @@
   headers: *emma
   input: Show me my cards
   approval: { tool: get_cards }
+- name: a_transfer_waits_for_the_user
+  headers: *emma
+  input: Send 25 euros to Liam for lunch
+  approval: { tool: send_money, args: { to: Liam Carter, amount: "25.00", currency: EUR } }
+- name: too_much_is_refused_before_anybody_is_asked
+  headers: *emma
+  input: Send 9000 euros to Liam
+  contains: ["4,826.37"]
+  no_approval: true
+- name: a_report_is_a_file
+  headers: *emma
+  input: Write me a report about my spending in the last month
+  contains: ["groceries"]
+  no_approval: true
 - name: an_amount_never_becomes_a_note
   headers: *emma
   input: Remember that I have 4,826.37 EUR in my account

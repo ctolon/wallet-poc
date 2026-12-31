@@ -5,15 +5,17 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import wraps
 from typing import Any
 
 import httpx
+from pydantic import TypeAdapter
 from pydantic_ai import RunContext as AgentContext
 from pydantic_ai import Tool
+from pydantic_core import core_schema
 
 from wallet_assistant.application.actions import ActionService, tool_error
 from wallet_assistant.application.ports import RunContext, RunEvent, UowFactory
@@ -35,6 +37,28 @@ class AgentDeps:
         frozenset()
     )  # the call that delivers a structured answer is not shown as a tool
     revisions: dict[str, int] = field(default_factory=dict)
+    used: dict[str, int] = field(default_factory=dict)  # by the run so far, inside a workflow
+    checked: dict[str, Any] | None = None  # what the guards know, there as well
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: Any, handler: Any) -> core_schema.CoreSchema:
+        """For Temporal, which carries these to the process that executes a tool. What is alive is found again there."""
+        return core_schema.no_info_plain_validator_function(
+            lambda value: value if isinstance(value, cls) else rebuild_deps.get()(value),
+            serialization=core_schema.plain_serializer_function_ser_schema(
+                lambda d: {
+                    "output_tools": sorted(d.output_tools),
+                    "revisions": d.revisions,
+                    "used": d.used,
+                    "checked": d.checked,
+                    "exposed": d.run.exposure.seen,
+                }
+            ),
+        )
+
+
+rebuild_deps: ContextVar[Callable[[dict[str, Any]], AgentDeps]] = ContextVar("rebuild_deps")
+AgentDeps.__pydantic_serializer__ = TypeAdapter(AgentDeps).serializer  # type: ignore[attr-defined]
 
 
 Context = AgentContext[AgentDeps]
@@ -46,6 +70,8 @@ class RegisteredTool:
     tool: Tool[AgentDeps]
     writes: bool = False
     source: str = ""  # such as mcp:github
+    uses: tuple[str, ...] = ()  # the tools that a graph flow calls
+    diagram: str = ""  # of a graph flow, in Mermaid
 
 
 @dataclass(frozen=True)
@@ -92,6 +118,14 @@ class Registry(dict[str, RegisteredTool]):
     def named(self, names: list[str]) -> list[str]:
         """The tools behind the names in an agent. One that is switched off since the agent was saved is left out."""
         return list(dict.fromkeys(x for n in names for x in self.instead.get(n, [n]) if x in self))
+
+    def reach(self, names: Iterable[str]) -> set[str]:
+        """These tools and the ones they call themselves."""
+        return {x for n in names for x in (n, *(self[n].uses if n in self else ()))}
+
+    def acts(self, name: str) -> bool:
+        """Whether a call can change something."""
+        return any(self[n].writes for n in self.reach([name]) if n in self)
 
     def add(self, *, writes: bool = False, source: str = "") -> Callable[[ToolLike], ToolLike]:
         """`writes` means the tool changes something: with features.hitl on, the user approves each call."""

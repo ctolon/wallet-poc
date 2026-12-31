@@ -8,10 +8,11 @@ from typing import Any
 
 import pytest
 
-from tests.conftest import Client, sse
+from tests.conftest import Client, not_in_workflows, sse
 from tests.integration.test_api import make_agent
 from tests.integration.test_runs import resume, sent, start_send
 from wallet_assistant.adapters.llm.fake import ScriptedChatModel
+from wallet_assistant.domain.errors import ValidationFailed
 from wallet_assistant.domain.models import RunStatus
 
 
@@ -57,6 +58,7 @@ async def test_the_answer_and_its_limits_stay_the_same(
     assert await said(api, user, question, **limits) == at_once
 
 
+@not_in_workflows
 async def test_every_step_is_claimed(
     api: Client, user: str, one_at_a_time: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -75,6 +77,7 @@ async def test_every_step_is_claimed(
     assert after[1] == "model" and sent(api, user) == before + 1
 
 
+@not_in_workflows
 async def test_a_run_can_be_cancelled_between_two_steps(
     api: Client, user: str, one_at_a_time: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -89,3 +92,16 @@ async def test_a_run_can_be_cancelled_between_two_steps(
 
     monkeypatch.setattr(api.c.runs, "_release", then_cancel)
     assert (await api.ask(api.as_(user), "hello world to Ada"))["status"] == "cancelled"
+
+
+async def test_what_needs_one_process_is_refused(api: Client, monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime, s = api.c.runtime, api.c.settings
+    queue = s.queue.model_copy(update={"backend": "temporal", "temporal_mode": "steps"})
+    monkeypatch.setattr(runtime, "_s", s.model_copy(update={"queue": queue}))
+    asked: dict[str, dict[str, Any]] = {
+        "watch_every": {"watch_every": 2},
+        "remind_every": {"reminders": ["Be brief."], "remind_every": 3},
+    }
+    for name, fields in asked.items():
+        with pytest.raises(ValidationFailed, match=name):
+            runtime.validate({"system_prompt": "x", **fields})

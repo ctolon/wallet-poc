@@ -9,7 +9,7 @@ and a repeated activity continues after the last finished step.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from datetime import timedelta
 from typing import Any
@@ -17,6 +17,7 @@ from typing import Any
 from temporalio import activity, workflow
 from temporalio.client import Client
 from temporalio.common import RetryPolicy, WorkflowIDConflictPolicy, WorkflowIDReusePolicy
+from temporalio.converter import DataConverter, DefaultFailureConverterWithEncodedAttributes, ExternalStorage
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
@@ -61,7 +62,8 @@ def _activity(handler: JobHandler) -> Callable[..., Any]:
             if (running := await handler(Job(kind, ref_id, job_id))) is None:
                 return None
             # Shielded: a worker that stops lets its runs finish, see Worker.run.
-            return await asyncio.shield(running) or None
+            done = await asyncio.shield(running)
+            return done if done and isinstance(done, str) else None  # only a text means that more follows
 
         task = asyncio.create_task(work())
         try:
@@ -75,18 +77,36 @@ def _activity(handler: JobHandler) -> Callable[..., Any]:
     return handle_job
 
 
+async def connect(
+    s: QueueSettings, plugins: Sequence[Any] = (), cipher: Any = None, contents: Any = None
+) -> Client:
+    """With `cipher` everything is encrypted before it leaves this process, and what is large goes to `contents`."""
+    more: dict[str, Any] = {}
+    if cipher:
+        from wallet_assistant.adapters.queue.contents import SealedPayloads
+
+        more["data_converter"] = DataConverter(
+            payload_codec=SealedPayloads(cipher),
+            failure_converter_class=DefaultFailureConverterWithEncodedAttributes,
+            external_storage=ExternalStorage([contents], payload_size_threshold=s.contents_over_kb * 1024),
+        )
+    key = s.api_key.get_secret_value() if s.api_key else None
+    return await Client.connect(
+        s.url.get_secret_value(),
+        namespace=s.namespace,
+        api_key=key,
+        tls=bool(key) or s.tls,
+        plugins=plugins,
+        **more,
+    )
+
+
 class TemporalQueue:
     def __init__(self, settings: QueueSettings) -> None:
         self._s = settings
 
     async def start(self) -> None:
-        key = self._s.api_key
-        self._client = await Client.connect(
-            self._s.url.get_secret_value(),
-            namespace=self._s.namespace,
-            api_key=key.get_secret_value() if key else None,
-            tls=bool(key),  # Temporal Cloud
-        )
+        self._client = await connect(self._s)
 
     async def publish(self, job: Job) -> None:
         with suppress(WorkflowAlreadyStartedError):  # the outbox published twice

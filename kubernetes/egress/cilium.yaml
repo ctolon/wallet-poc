@@ -1,0 +1,15 @@
+# Only for clusters with Cilium. List every name that the application calls: models, embeddings, file storage, identity provider, webhooks.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: { name: internet-by-name }
+spec:
+  endpointSelector: { matchLabels: { access: data } }
+  egress:
+    - toEndpoints: [{ matchLabels: { "k8s:io.kubernetes.pod.namespace": kube-system, "k8s:k8s-app": kube-dns } }]
+      toPorts: # Cilium learns the addresses behind the names from the answers it sees here
+        - ports: [{ port: "53", protocol: ANY }]
+          rules: { dns: [{ matchPattern: "*" }] }
+    - toFQDNs:
+        - matchName: api.openai.com
+        - matchName: api.anthropic.com
+      toPorts: [{ ports: [{ port: "443", protocol: TCP }] }]

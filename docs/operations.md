@@ -81,7 +81,7 @@ The defaults suit one process per container. In Kubernetes start more pods; on a
 | `server.threads` | Many blocking calls at a time: file storage, Docker, the documents role |
 | `server.max_connections` | Protects memory. More are answered with 503; an open event stream counts as one |
 | `server.keep_alive_seconds` | Must be longer than the idle timeout of the load balancer in front (uvicorn only) |
-| `database.pool_size` | Per process. The sum over all processes must stay below what PostgreSQL allows |
+| `database.pool_size` | Per process. Under load a process opens more than that: [how to count them](choose-a-setup.md#how-many-database-connections) |
 | `redis.max_connections`, `redis.event_connections` | Redis allows fewer clients. The second is for the event bus: every open stream holds one connection |
 
 Temporary files, such as copies of skills, certificates and the numbers for `/metrics`, go to the temporary folder of the system. The environment variable `TMPDIR` names another one. It must exist and be writable for the user of the process.
@@ -109,6 +109,7 @@ Metrics for Prometheus are on port `telemetry.metrics_port` (9464) of every proc
 | `agentburst_tokens_total` | direction |
 | `agentburst_actions_total` | tool, outcome |
 | `agentburst_actions_open` | |
+| `agentburst_jobs_unfinished` | kind: jobs that wait or are being worked on. The number to scale workers by |
 | `agentburst_approvals_total` | tool, decision |
 | `agentburst_guardrail_verdicts_total` | guard, place, verdict (`allowed` for models only) |
 | `agentburst_jobs_total` | kind, outcome |

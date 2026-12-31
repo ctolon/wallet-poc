@@ -16,7 +16,7 @@ from string import Formatter
 from typing import Any, Literal, Self, get_args
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, IPvAnyNetwork, SecretStr, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
     JsonConfigSettingsSource,
@@ -69,10 +69,22 @@ class Features(BaseModel):
         default=False,
         description="Users may see the reasoning, tool calls and results of their own runs: they get `trace.*` events, which also hold the prompt. For demos and development",
     )
+    agent_code: bool = Field(
+        default=False,
+        description="Agents with writes_capabilities or writes_answer_formats write Python that runs in this process, with everything it may do. Only answers for somebody with agents:write offer it, and each piece of code waits for approval",
+    )
     harness_info: bool = Field(default=True, description="/v1/admin/harness")
     live_config: bool = Field(
         default=False,
         description="/v1/admin/config and /v1/admin/skills: change settings and skills while the application runs, see `live_config`",
+    )
+    skill_proposals: bool = Field(
+        default=False,
+        description="The tool `propose_skill`: agents write skills that count once an administrator approves them. Needs live_config",
+    )
+    graph_flows: bool = Field(
+        default=False,
+        description="The flows in agent_runtime/flows/own: steps in an order that code decides, as tools and as agents, see `flows`",
     )
     conversation_messages: bool = Field(
         default=False,
@@ -181,8 +193,27 @@ class BasicSettings(BaseModel):
     attempts_minutes: int = Field(default=15, ge=1, description="How long a wrong password counts")
 
 
+class GatewaySettings(BaseModel):
+    """A gateway that has already signed the user in and says who it is. Whoever can send from these addresses can be any user."""
+
+    addresses: list[IPvAnyNetwork] = Field(
+        default=[],
+        description="Where the gateway connects from, such as 10.0.3.0/24. Nothing else is believed",
+    )
+    user_header: str = Field(
+        default="X-User-Id",
+        description="Holds the id of the user. The gateway has to replace what a client sends in it",
+    )
+    groups_header: str | None = Field(
+        default=None, description="Holds the groups of the user, separated by commas"
+    )
+    secret: SecretStr | None = Field(
+        default=None, description="When set, the gateway also has to send it in X-Gateway-Secret"
+    )
+
+
 class AuthSettings(BaseModel):
-    methods: list[Literal["api_key", "jwt", "oidc", "oauth2", "basic"]] = Field(
+    methods: list[Literal["api_key", "jwt", "oidc", "oauth2", "basic", "gateway"]] = Field(
         default=["api_key"],
         description="Any number, side by side. None at all makes everyone an administrator, which production refuses",
     )
@@ -194,6 +225,7 @@ class AuthSettings(BaseModel):
     oidc: OidcSettings = OidcSettings()
     oauth2: OAuth2Settings = OAuth2Settings()
     basic: BasicSettings = BasicSettings()
+    gateway: GatewaySettings = GatewaySettings()
 
 
 class DatabaseSettings(BaseModel):
@@ -458,13 +490,31 @@ class QueueSettings(BaseModel):
         default=5, description="After that many failures a job goes to the dead letters"
     )
     api_key: SecretStr | None = Field(default=None, description="Temporal Cloud only")
+    tls: bool = Field(
+        default=False, description="temporal only, for a server of your own; with `api_key` it is always on"
+    )
     namespace: str = Field(default="default", description="temporal only")
-    temporal_mode: Literal["job", "steps"] = Field(
+    temporal_mode: Literal["job", "steps", "workflow"] = Field(
         default="job",
-        description="temporal only. `job`: one activity executes a run. `steps`: every answer of the model and the tools it calls are activities of their own, see temporal.md",
+        description="temporal only. `job`: one activity executes a run. `steps`: every answer of the model and the tools it calls are activities of their own. `workflow` (experimental): the agent runs inside a workflow, and every request to a model and every tool is an activity, see temporal.md",
     )
     lost_after_seconds: int = Field(
         default=45, ge=15, description="temporal only: silence after which a worker counts as dead"
+    )
+    contents: Literal["database", "storage"] = Field(
+        default="database",
+        description="temporal_mode `workflow` only: where large pieces of a conversation are kept that Temporal gets a reference to. `storage` is the file storage",
+    )
+    contents_over_kb: int = Field(
+        default=256,
+        ge=1,
+        le=1500,
+        description="temporal_mode `workflow` only: what is larger is kept outside of Temporal",
+    )
+    contents_days: int = Field(
+        default=7,
+        ge=1,
+        description="temporal_mode `workflow` only: when these pieces are deleted; at least as long as Temporal keeps finished workflows",
     )
     region: str = Field(default="us-east-1", description="sqs only")
     project: str = Field(default="", description="pubsub only")
@@ -826,6 +876,21 @@ class ContextSettings(BaseModel):
     )
 
 
+class FlowSettings(BaseModel):
+    """What happens to a graph flow when it waits for the user, or when its process dies."""
+
+    save: Literal["steps", "restart"] = Field(
+        default="steps",
+        description="steps: each step is saved before the next one, and the flow goes on where it was. restart: only the user's decisions are kept, and it starts again",
+    )
+    save_by_name: dict[str, Literal["steps", "restart"]] = Field(
+        default={}, description="The same for single flows"
+    )
+
+    def of(self, name: str) -> str:
+        return self.save_by_name.get(name, self.save)
+
+
 class AgentSettings(BaseModel):
     """What all agents share. Everything else belongs to the agent itself: agent_runtime/config.py."""
 
@@ -886,6 +951,12 @@ class AgentSettings(BaseModel):
     max_files: int = Field(
         default=1000, ge=1, description="Files of one conversation, and of one user in /memories/"
     )
+    max_artifact_mb: float = Field(
+        default=10, gt=0, description="Size of one file in /artifacts, for agents with `artifacts`"
+    )
+    max_artifacts: int = Field(
+        default=200, ge=1, le=1000, description="Files of one conversation in /artifacts"
+    )
     forward_headers: list[str] = Field(
         default=[], description="Headers of the client that your own tools find in ctx.client_headers"
     )
@@ -909,6 +980,18 @@ class AgentSettings(BaseModel):
     refuse_in_notes: list[Literal["secrets", "personal_data", "amounts"]] = Field(
         default=["secrets", "personal_data"],
         description="What `save_memory` refuses, whatever the model decides: passwords and keys, numbers and addresses that name a person, amounts of money",
+    )
+    code_folder: str = Field(
+        default="data/agent_code",
+        description="Where features.agent_code keeps what agents wrote, one folder for each. All processes need the same one",
+    )
+    scan_notes: bool = Field(
+        default=False,
+        description="Notes and skills that look like an attack, such as hidden instructions or a request to send data away, are not kept or used",
+    )
+    cache_warnings: bool = Field(
+        default=False,
+        description="Logs when a provider suddenly reads far less from its prompt cache, which makes long conversations expensive",
     )
     timezone: str = Field(
         default="UTC",
@@ -1828,6 +1911,10 @@ class ApiSettings(BaseModel):
         default=False,
         description="/v1/chat/completions: drop the tools and system prompt that coding tools send, instead of refusing them",
     )
+    accept_client_tools: bool = Field(
+        default=False,
+        description="/v1/responses: a request may describe functions of its own, which the client then runs. The descriptions reach the model, so whoever may call the API can write into the prompt",
+    )
     max_body_kb: int = Field(
         default=1024,
         description="Uploads have limits of their own. With features.images there is room for one image more",
@@ -1882,6 +1969,7 @@ class Settings(BaseSettings):
     allow_unapproved_writes: bool = Field(
         default=False, description="Accept features.hitl=false in production"
     )
+    allow_agent_code: bool = Field(default=False, description="Accept features.agent_code in production")
 
     features: Features = Features()
     api: ApiSettings = ApiSettings()
@@ -1907,6 +1995,7 @@ class Settings(BaseSettings):
     azure_secrets: AzureSecretsSettings = AzureSecretsSettings()
     gcp_secrets: GcpSecretsSettings = GcpSecretsSettings()
     agents: AgentSettings = AgentSettings()
+    flows: FlowSettings = FlowSettings()
     hitl: HitlSettings = HitlSettings()
     client_tools: dict[str, ClientTool] = Field(
         default={},
@@ -1972,6 +2061,10 @@ class Settings(BaseSettings):
         check_production(self)
         return self
 
+    @property
+    def runs_in_workflows(self) -> bool:
+        return self.queue.backend == "temporal" and self.queue.temporal_mode == "workflow"
+
     def check(self) -> None:
         """Settings that contradict each other. Also asked when some of them change while the application runs."""
         for name in self.llm.models.values():
@@ -1980,6 +2073,17 @@ class Settings(BaseSettings):
                 and not name.base_url
             ):
                 raise ValueError(f"llm model '{name.model}': provider {name.provider} needs base_url")
+        if self.runs_in_workflows:
+            if not (self.security.encryption_key.get_secret_value() or self.security.keys.wrap_key):
+                raise ValueError(
+                    "queue.temporal_mode: workflow needs security.encryption_key, because Temporal keeps the conversations"
+                )
+            if self.features.agent_code:
+                raise ValueError("features.agent_code does not work with queue.temporal_mode: workflow")
+            if self.queue.contents == "storage" and not self.features.rag:
+                raise ValueError("queue.contents: storage needs features.rag, which has the file storage")
+        if "gateway" in self.auth.methods and not self.auth.gateway.addresses:
+            raise ValueError("auth.methods 'gateway' needs auth.gateway.addresses")
         if self.llm.default not in self.llm.models:
             raise ValueError(f"llm.default '{self.llm.default}' is not defined in llm.models")
         if self.agents.summary_model and self.agents.summary_model not in self.llm.models:
@@ -1999,6 +2103,8 @@ class Settings(BaseSettings):
             raise ValueError("server.processes needs a queue and an event bus outside the process")
         if self.server.processes > 1 and self.features.live_config and self.live_config.backend == "memory":
             raise ValueError("server.processes needs live_config.backend outside the process")
+        if self.features.skill_proposals and not self.features.live_config:
+            raise ValueError("features.skill_proposals needs features.live_config")
         if self.features.speech and not (
             self.speech.transcription.base_url or self.speech.synthesis.base_url
         ):
@@ -2016,6 +2122,8 @@ def check_production(s: Settings, *, single_process: bool = False) -> None:
     f, problems = s.features, []
     if not s.auth.methods:
         problems.append("auth.methods needs at least one entry")
+    if "gateway" in s.auth.methods and any(not n.prefixlen for n in s.auth.gateway.addresses):
+        problems.append("auth.gateway.addresses must not contain every address")
     if "basic" in s.auth.methods and not s.auth.basic.users:
         problems.append("auth.basic needs users")
     if not s.auth.api_key_pepper.get_secret_value():  # also keys the pseudonyms in the audit log
@@ -2039,6 +2147,10 @@ def check_production(s: Settings, *, single_process: bool = False) -> None:
         problems.append("security.encryption_key is required")
     if (not f.hitl or s.hitl.policy == "none") and not s.allow_unapproved_writes:
         problems.append("write tools run without user approval; turn hitl on or set allow_unapproved_writes")
+    if f.agent_code and not s.allow_agent_code:
+        problems.append(
+            "features.agent_code runs code of the model inside this process; set allow_agent_code if that is intended"
+        )
     if any(m.provider == "fake" for m in s.llm.models.values()):
         problems.append("the fake llm provider is not allowed")
     if not f.pii_masking and any(m.is_external for m in s.llm.models.values()):

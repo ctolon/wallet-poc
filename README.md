@@ -2,7 +2,7 @@
 
 A digital wallet chatbot, proof of concept
 
-People choose who they are, ask about their wallet in a chat, and approve what touches their cards. The data is made up and comes from `wallet-mcp`, a small [FastMCP](https://gofastmcp.com) server. The assistant is built with [Pydantic AI](https://pydantic.dev/docs/ai/), the API with FastAPI, the web application with Next.js.
+People choose who they are, ask about their wallet in a chat, send money, download a spending report, and approve what touches their cards or their money. The data is made up and comes from `wallet-mcp`, a small [FastMCP](https://gofastmcp.com) server. The assistant is built with [Pydantic AI](https://pydantic.dev/docs/ai/), the API with FastAPI, the web application with Next.js.
 
 ```mermaid
 flowchart LR
@@ -47,19 +47,54 @@ All in `deploy/config.yaml`, with comments beside them. Any of them can be overr
 | Memory across conversations | on | `features.memory: false`: each conversation only knows itself |
 | Search in earlier conversations by meaning | off: by words and dates | `features.semantic_recall: true` and a real model under `embedding`, see [docs/memory.md](docs/memory.md#by-meaning) |
 | Pictures in messages | on | `features.images` |
-| Approvals | `get_cards` and `freeze_card` | `hitl.tools` |
+| Approvals | `get_cards`, `freeze_card` and `send_money` | `hitl.tools`. No assistant can switch off the one for `send_money` |
+| Sending money and spending reports | on | `features.graph_flows: false` |
+| Protection of the assistant | on: tool results that give orders are withheld, a second model checks `freeze_card` and `transfer_money`, broken calls are repaired | `scan_tool_results`, `judge_calls` and `repair_calls` under `agents.seed`, later in the admin console |
+| Limit for one answer | 100,000 tokens | `quota.tokens_per_run`; `quota.tokens_per_day` limits each user |
+| Sign-in at a gateway | off | [`make gateway`](#sign-in-at-a-gateway) |
 | Documents (RAG) | off | `features.rag: true` with the hash embedding, or the Qwen3 block below it |
 | Rate limit | off | `features.rate_limit: true`; `rate_limit.backend: memory` or `redis` |
 | Live events through Redis | off | `eventbus.backend: redis`, and `redis` in `COMPOSE_PROFILES` in `.env` |
 | Speech, web search, sandboxes, schedules, A2A, MCP server, OpenAI-compatible API, AG-UI, tracing | off | their entry under `features` or in the same file |
 
-The adapters nobody uses now (Milvus, Qdrant, MongoDB, Kafka, NATS, S3, Vault and the others) are in the code and in `docker-compose.yml`: [docs/adapters.md](docs/adapters.md).
+The adapters nobody uses now (Milvus, Qdrant, MongoDB, Kafka, NATS, Vault and the others) are in the code and in `docker-compose.yml`: [docs/adapters.md](docs/adapters.md).
 
 ## The wallet server
 
-`wallet-mcp/server.py` reads `wallet-mcp/data/users.json`: `emma.wilson`, `liam.carter`, `sofia.rossi` and `noah.bennett`. Dates count back from today. Its tools are `get_profile`, `get_balances`, `get_cards`, `list_transactions`, `get_spending_summary` and `freeze_card`; a frozen card thaws when the server restarts. For another person add them to that file and to `web/src/lib/demo-users.json`.
+`wallet-mcp/server.py` reads `wallet-mcp/data/users.json`: `emma.wilson`, `liam.carter`, `sofia.rossi` and `noah.bennett`. Dates count back from today. Its tools are `get_profile`, `get_balances`, `get_cards`, `list_transactions`, `get_spending_summary`, `freeze_card`, `check_transfer` and `send_money`; transfers and frozen cards are forgotten when the server restarts. For another person add them to that file and to `web/src/lib/demo-users.json`.
 
 To connect a real wallet, name its MCP server in `mcp_servers.wallet`. A header alone proves nothing, so that server has to be out of reach for everyone but the assistant, or get a token instead: [docs/how-to/connect-accounts-of-users.md](docs/how-to/connect-accounts-of-users.md).
+
+## Sending money and reports
+
+Both are [graph flows](docs/graph-flows.md): code decides the order of the steps, and the assistant calls them as one tool.
+
+```mermaid
+flowchart LR
+  ask([Send 25 euros to Liam]) --> read[Read<br/>the model finds name and amount]
+  read --> check{Check<br/>contact, balance, limits}
+  check -- not possible --> no([Says why])
+  check -- possible --> approve{The user approves<br/>exactly these values}
+  approve -- no --> no
+  approve -- yes --> send[Send, once]
+```
+
+- `transfer_money` (`flows/own/transfer.py`): the reference of a transfer is chosen before the user is asked and stays with it. When a process dies while it sends, the next one uses the same reference, and the wallet does not send twice.
+- `spending_report` (`flows/own/spending_report.py`): totals, categories compared with the period before, payments that were charged twice or declined. The numbers are computed in code; the model only writes the sentences at the top. The user downloads a Markdown and a CSV file below the conversation.
+
+An installation that already has its assistant does not get the new tools by itself: `agents.seed` only counts for a new one. Add `transfer_money` and `spending_report` to its tools in the admin console, and switch on files and results for the report.
+
+## Sign-in at a gateway
+
+`make gateway` starts everything with [Envoy](https://www.envoyproxy.io) in front of the API, on port 8090. It checks a JWT and passes on who the user is, as `X-User-Id` and `X-Wallet-User`. What the client sends in these headers is thrown away.
+
+```sh
+TOKEN=$(make -s gateway-token user=emma.wilson)   # stands in for the sign-in of your company
+curl localhost:8090/v1/agents/assistant/invoke -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -d '{"input": "What is my balance?"}'
+```
+
+For your own sign-in, change the issuer, the audience and the keys in `deploy/gateway/envoy.yaml`. What else production needs: [docs/gateway.md](docs/gateway.md).
 
 ## With the API
 
@@ -100,7 +135,7 @@ New here: [the first hour](docs/getting-started.md). Everything else: [docs/READ
 |---|---|
 | Understand it | [System design](docs/system-design.md), [architecture](docs/architecture.md), [the harness](docs/harness.md), [memory](docs/memory.md), [knowledge](docs/knowledge.md), [persistence](docs/persistence.md) |
 | Set it up | [Choose a setup](docs/choose-a-setup.md), [configuration](docs/configuration.md), [adapters](docs/adapters.md), [security](docs/security.md), [live configuration](docs/live-configuration.md), [sandbox](docs/sandbox.md) |
-| Run it | [Operations](docs/operations.md), [Kubernetes](docs/kubernetes.md), [playground and terminal chat](docs/playground-and-chat.md) |
+| Run it | [Reference architecture](docs/reference-architecture.md), [hardening](docs/production-hardening.md), [operations](docs/operations.md), [Kubernetes](docs/kubernetes.md), [playground and terminal chat](docs/playground-and-chat.md) |
 | Extend it | [Add a tool](docs/how-to/add-a-tool.md), [have several](docs/how-to/have-several.md) of something, [build a custom harness](docs/how-to/build-a-custom-harness.md) and the [other guides](docs/README.md#how-to) |
 
 ## Architecture
@@ -111,6 +146,32 @@ adapters and agent_runtime implement the ports; bootstrap.py puts everything tog
 ```
 
 `domain` and `application` import no framework, and only `agent_runtime` uses the harness. `make check` enforces it.
+
+## Production architecture
+
+This is where to go for many users, not what `make up` starts. There PostgreSQL is also the queue, the event bus and the vector store, and one container of each part runs. That is enough for one machine.
+
+```mermaid
+flowchart LR
+  gw[Gateway<br/>TLS, sign-in] --> api[api]
+  gw --> web[web] --> api
+  api & worker[workers] --> pg[(PostgreSQL)] & redis[(Redis)] & models[Models, tools]
+  worker --- nats[[NATS]]
+  api & worker --> vec[(Vector store)] & s3[(Object storage)]
+```
+
+| Component | Its job |
+|---|---|
+| `api` | Requests, event streams and short answers. Keeps nothing itself, so any number may run |
+| `worker` | Answers in the background, documents, webhooks, recovery and everything that repeats |
+| `web` | The web application and the session of the browser |
+| PostgreSQL | Everything that must not be lost: conversations, checkpoints, memory, approvals, audit log |
+| NATS JetStream | The queue between `api` and `worker`. Carries ids only |
+| Redis | Pieces of an answer while it is written, and rate limits |
+| Vector store | Passages of documents, found by meaning |
+| Object storage | Uploaded files and artifacts |
+
+All of them in one drawing, with ports, numbers, settings and what happens when one fails: [docs/reference-architecture.md](docs/reference-architecture.md). NATS, Redis and the stores can be exchanged by configuration: [docs/adapters.md](docs/adapters.md).
 
 ## How it behaves
 

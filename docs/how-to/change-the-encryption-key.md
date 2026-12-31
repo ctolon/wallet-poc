@@ -42,6 +42,7 @@ Every encrypted value carries the name of its key, so several keys can be in use
 | New files under `deploy/secrets` | Compose: name them under `secrets` of `docker-compose.yml`, as `encryption_key` is. Kubernetes: `make k8s-secrets` puts the whole folder into `app-secrets` |
 | An error that names `old_encryption_keys` | Something is encrypted with a key that is not in the settings. Add that key again |
 | `api_key_pepper` | Is no encryption key and cannot be changed like this: every API key would stop working |
+| Temporal with `temporal_mode: workflow` | It keeps conversations with the key they were written with. Remove the old key only when no run is waiting any more and `queue.contents_days` have passed |
 | Live events | Those of a run that is under way are in the event bus and stay there for `eventbus.ttl_seconds`. Remove the old key after that time |
 
 If the key has leaked, changing it protects what is written from now on and what is in the database now. Copies that somebody already has stay readable with it.

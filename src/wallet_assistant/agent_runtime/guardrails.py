@@ -50,4 +50,7 @@ async def _result(info: ToolResultInfo) -> GuardrailResult:
 
 
 def guardrails() -> list[AbstractCapability[Any]]:
-    return [InputGuardrail(_incoming), ToolGuardrail(result_guard=_result)]
+    return [
+        InputGuardrail(_incoming, id="guard_input"),
+        ToolGuardrail(result_guard=_result, id="guard_results"),
+    ]

@@ -1,0 +1,6 @@
+# Nothing leaves the pods of the application unless a rule here allows it. Needs a network plugin that enforces policies.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - network-policy.yaml
+  # - cilium.yaml # with Cilium: names such as api.openai.com instead of addresses. Then remove `internet` from network-policy.yaml

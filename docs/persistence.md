@@ -73,7 +73,9 @@ The files must be on a local disk that all processes of the machine see, such as
 | `conversation_messages` | What conversations [wrote to each other](sessions.md#let-conversations-write-to-each-other) | `text` |
 | `images` | Pictures in messages, see [images-and-speech.md](images-and-speech.md) | `data` |
 | `threads` | Conversations | `title` |
-| `runs` | One row per answer, with status, lease and usage | `input`, `output`, `system_prompt`, `client_headers`; `sources` with `knowledge.encrypt_passages` |
+| `artifacts` | Names and sizes of the files under `/artifacts`; the content is in the file storage | |
+| `skill_proposals` | Skills that agents proposed, with what an administrator decided | `text` |
+| `runs` | One row per answer, with status, lease and usage | `input`, `output`, `system_prompt`, `request`, `client_headers`; `sources` with `knowledge.encrypt_passages` |
 | `approvals` | Calls that waited or wait for the user | `args`, `summary`, `message` |
 | `tool_executions` | The action ledger. Has no foreign key, so it outlives the conversation | `result` |
 | `outbox`, `queue_jobs` | Jobs on their way; the second one is the queue `postgres` | |
@@ -95,7 +97,7 @@ The files must be on a local disk that all processes of the machine see, such as
 | `skills` | Skills of a source of type `postgres` | |
 | `run_events` | Events of the event bus `postgres` | the event |
 | `checkpoints` | Messages of the agent after every step | `content` |
-| `subagent_states` | Subagents that wait for an approval | `content` |
+| `subagent_states` | Subagents that wait for an approval, and how far graph flows are | `content` |
 | `agent_files` | Files of the agent, and its plan | `content` |
 
 Encryption is AES-256-GCM with `security.encryption_key`, or with keys that the application makes and a KMS locks: [how-to/keep-keys-in-a-kms.md](how-to/keep-keys-in-a-kms.md). Without a key the columns are stored as they are, which production refuses. Every value names its key, so it can be changed while the application runs: [how-to/change-the-encryption-key.md](how-to/change-the-encryption-key.md). Without the key nothing can be read, so back it up apart from the database. Not encrypted are the passages of documents, also where a run keeps them as the `sources` of its answer, unless [`knowledge.encrypt_passages`](how-to/encrypt-passages.md) is on.

@@ -24,4 +24,16 @@ flowchart LR
 - A tool that asks still asks. Give an agent for schedules only tools that read, or the run waits until it expires.
 - `PATCH /v1/schedules/{id}` with `{"enabled": false}` pauses it. A user can have `agents.max_schedules`.
 
+## By the agent itself
+
+Give an agent the tools `create_schedule`, `list_schedules` and `cancel_schedule`. Then "remind me on Friday at nine" makes a schedule for this user with this agent. They are ordinary schedules: the same limits hold, and the user sees and stops them with `/v1/schedules`.
+
+A schedule with `at` in place of `cron` runs once:
+
+```json
+{"agent": "assistant", "at": "2027-01-08T09:00:00", "timezone": "Europe/Berlin", "input": "Remind me of the report."}
+```
+
+Creating one asks the user first, unless `hitl` says otherwise.
+
 For work without an agent, such as cleaning up, write [a periodic job](add-a-periodic-job.md).

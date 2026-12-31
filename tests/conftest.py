@@ -127,6 +127,16 @@ def make_settings(database_url: str, tmp_path_factory: pytest.TempPathFactory) -
         if sqlite:  # each application has a queue of its own, as with those in memory
             own = str(tmp_path_factory.mktemp("own"))
             base |= {name: {"backend": "sqlite", "path": own} for name in ("queue", "eventbus", "rate_limit")}
+        if address := os.environ.get(
+            "TEST_WORKFLOWS"
+        ):  # the same tests with every agent inside a Temporal workflow
+            topic = f"t-{new_id()}"
+            base["queue"] = {
+                "backend": "temporal",
+                "url": address,
+                "topic": topic,
+                "temporal_mode": "workflow",
+            }
         for key, value in overrides.items():
             base[key] = {**base.get(key, {}), **value} if isinstance(value, dict) else value
         return Settings(_env_file=None, **base)  # type: ignore[call-arg]
@@ -135,6 +145,12 @@ def make_settings(database_url: str, tmp_path_factory: pytest.TempPathFactory) -
 
 
 postgres_only = pytest.mark.skipif(bool(os.environ.get("TEST_SQLITE")), reason="looks into PostgreSQL itself")
+
+
+not_in_workflows = pytest.mark.skipif(
+    bool(os.environ.get("TEST_WORKFLOWS")),
+    reason="works differently there, see tests/contract/test_workflows.py",
+)
 
 
 @asynccontextmanager
@@ -182,13 +198,56 @@ class Client:
         return r.json()
 
 
+class _Working:
+    """The worker of one application."""
+
+    def __init__(self, container: Any) -> None:
+        self._container, self._stop, self._task = container, asyncio.Event(), None
+
+    def go_on(self) -> None:
+        from wallet_assistant.worker.main import Worker
+
+        if self._task:
+            return
+        self._stop = asyncio.Event()
+        self._task = asyncio.create_task(Worker(self._container).run(self._stop))
+
+    async def pause(self) -> None:
+        self._stop.set()
+        if self._task:
+            await self._task
+        self._task = None
+
+    async def take_over(self) -> None:
+        if _working[-1] is not self:
+            await _working[-1].pause()
+            _working.remove(self)
+            _working.append(self)
+            self.go_on()
+
+
+class _Asked(httpx.ASGITransport):
+    """Lets the application work that is asked, where several are open."""
+
+    def __init__(self, works: _Working | None, **options: Any) -> None:
+        super().__init__(**options)
+        self._works = works
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if self._works:
+            await self._works.take_over()
+        return await super().handle_async_request(request)
+
+
+_working: list[_Working] = []
+
+
 @asynccontextmanager
 async def running(settings: Settings, worker: bool = True) -> Any:
     from wallet_assistant.api.main import create_app
     from wallet_assistant.cli import SEED_AGENT, available
     from wallet_assistant.domain.errors import Conflict
     from wallet_assistant.domain.models import Principal
-    from wallet_assistant.worker.main import Worker
 
     app = create_app(settings)
     async with app.router.lifespan_context(app):
@@ -207,14 +266,27 @@ async def running(settings: Settings, worker: bool = True) -> Any:
                 )
         _, admin = await c.api_keys.create("test", "admin", ["admin"])
         _, act = await c.api_keys.create("test", "channel", ["chat", "act_as"])
-        stop = asyncio.Event()
-        task = asyncio.create_task(Worker(c).run(stop)) if worker else None
-        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test", timeout=30) as http:
-            yield Client(app, http, admin, act)
-        stop.set()
-        if task:
-            await task
+        in_workflows = bool(os.environ.get("TEST_WORKFLOWS"))  # there, only workers run agents
+        if (
+            in_workflows and _working
+        ):  # and two with queues of their own would take jobs from the database for each other
+            await _working[-1].pause()
+        works = _Working(c)
+        if worker or in_workflows:
+            if in_workflows and _working:
+                await _working[-1].pause()  # one worker for each queue in a process
+            works.go_on()
+            _working.append(works)
+        transport = _Asked(works if in_workflows else None, app=app, raise_app_exceptions=False)
+        try:
+            async with httpx.AsyncClient(transport=transport, base_url="http://test", timeout=30) as http:
+                yield Client(app, http, admin, act)
+        finally:
+            if works in _working:
+                _working.remove(works)
+                await works.pause()
+            if in_workflows and _working:
+                _working[-1].go_on()
 
 
 @pytest.fixture(scope="module")

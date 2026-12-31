@@ -159,6 +159,8 @@ class SqlUnitOfWork:
         self.run_vectors = repo(t.run_vectors, m.RunVector)
         self.spent_tokens = repo(t.spent_tokens, m.SpentTokens)
         self.images = repo(t.images, m.Image)
+        self.artifacts = repo(t.artifacts, m.Artifact)
+        self.skill_proposals = repo(t.skill_proposals, m.SkillProposal)
         self.feedback = repo(t.feedback, m.Feedback)
         self.knowledge_bases = repo(t.knowledge_bases, m.KnowledgeBase)
         self.files = repo(t.files, m.StoredFile)

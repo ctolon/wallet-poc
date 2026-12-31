@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import AsyncIterator
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Response
 from sse_starlette import EventSourceResponse, ServerSentEvent
 
 from wallet_assistant.api.deps import C, IdempotentRoute, require, run_limit
-from wallet_assistant.api.routers.openai import message
+from wallet_assistant.api.routers.openai import answer_schema, message
 from wallet_assistant.api.schemas import ChatMessage, ResponseCreate
 from wallet_assistant.api.views import check_streams, counted
-from wallet_assistant.domain.errors import BadRequest, Conflict, NotFound
+from wallet_assistant.domain.errors import BadRequest, NotFound
 from wallet_assistant.domain.models import Principal, Run, RunStatus, Scope
+from wallet_assistant.domain.schemas import check_schema
 
 router = APIRouter(prefix="/v1/responses", tags=["openai"], route_class=IdempotentRoute)
 Chat = Annotated[Principal, require(Scope.CHAT)]
@@ -23,6 +25,8 @@ PREFIX = "resp_"
 STATUS = {RunStatus.QUEUED: "queued", RunStatus.RUNNING: "in_progress", RunStatus.CANCELLED: "cancelled"} | {
     RunStatus.SUCCEEDED: "completed", RunStatus.INTERRUPTED: "completed", RunStatus.FAILED: "failed", RunStatus.EXPIRED: "failed",
 }  # fmt: skip
+MOST_TOOLS = 64
+_NAME = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 _PARTS = {"input_text": "text", "output_text": "text", "text": "text", "input_audio": "input_audio"}
 
 
@@ -65,18 +69,43 @@ async def _read(body: ResponseCreate, c: Any) -> tuple[list[dict[str, Any]], lis
 
 
 def _check(body: ResponseCreate, c: Any) -> None:
-    if not c.settings.api.ignore_client_tools and any(
-        t.get("type") != "function" or t.get("name") not in c.settings.client_tools for t in body.tools or ()
-    ):
-        raise BadRequest(
-            "'tools' may only name functions from client_tools in the settings; all others belong to the agent"
-        )
-    if ((body.text or {}).get("format") or {}).get("type", "text") != "text":
-        raise BadRequest("'text.format' is not supported; give the agent a response_schema")
     if body.background and not body.store:
         raise BadRequest("'background' needs 'store'")
     if body.previous_response_id and body.conversation:
         raise BadRequest("give either 'previous_response_id' or 'conversation'")
+    if not body.store and (body.previous_response_id or body.conversation):
+        raise BadRequest(
+            "'previous_response_id' and 'conversation' need 'store'; without it, send the earlier messages in 'input'"
+        )
+
+
+def _tools(body: ResponseCreate, c: Any) -> dict[str, dict[str, Any]]:
+    """Functions that the request describes. Those from the settings are known, and the agent has them or not."""
+    s, out = c.settings, dict[str, dict[str, Any]]()
+    if s.api.ignore_client_tools or not body.tools:
+        return out
+    if body.tool_choice not in (None, "auto", "none"):
+        raise BadRequest("'tool_choice' may be 'auto' or 'none'; the agent decides which tool it needs")
+    for t in body.tools:
+        name = t.get("name")
+        if t.get("type") != "function" or not isinstance(name, str) or not _NAME.fullmatch(name):
+            raise BadRequest("'tools' may only contain functions with a name; all others belong to the agent")
+        if name in s.client_tools:
+            continue
+        if not s.api.accept_client_tools:
+            raise BadRequest(
+                "'tools' may only name functions from client_tools in the settings, unless api.accept_client_tools is on"
+            )
+        if name in out:
+            raise BadRequest(f"two tools are called '{name}'")
+        parameters = t.get("parameters") or {"type": "object", "properties": {}}
+        check_schema(parameters, f"the tool '{name}'")
+        out[name] = {"description": str(t.get("description") or ""), "parameters": parameters}
+    if len(out) > MOST_TOOLS:
+        raise BadRequest(f"'tools' may have {MOST_TOOLS} entries")
+    if out and not body.store:
+        raise BadRequest("tools of the client need 'store', because the response waits for their result")
+    return {} if body.tool_choice == "none" else out
 
 
 async def _previous(c: Any, p: Principal, response_id: str) -> Run:
@@ -86,7 +115,16 @@ async def _previous(c: Any, p: Principal, response_id: str) -> Run:
     return run
 
 
-async def _view(c: Any, run: Run, body: ResponseCreate | None = None, said: str = "") -> dict[str, Any]:
+def _echo(body: ResponseCreate) -> dict[str, Any]:
+    """What a response repeats of its request."""
+    return body.model_dump(
+        include={"model", "instructions", "previous_response_id", "background", "text", "tools"},
+        exclude_none=True,
+    )
+
+
+async def _view(c: Any, run: Run, said: str = "") -> dict[str, Any]:
+    asked = (run.request or {}).get("echo") or {}
     output: list[dict[str, Any]] = []
     if text := run.output or said:
         output.append(_message(run, text, "completed"))
@@ -119,10 +157,10 @@ async def _view(c: Any, run: Run, body: ResponseCreate | None = None, said: str 
     return {
         "id": f"{PREFIX}{run.id}", "object": "response", "created_at": int(run.created_at.timestamp()), "status": STATUS[run.status],
         "error": {"code": "server_error", "message": (run.error or {}).get("message", f"the run was {run.status}")} if failed else None,
-        "incomplete_details": None, "instructions": body.instructions if body else None, "model": body.model if body else run.agent_id,
-        "output": output, "previous_response_id": body.previous_response_id if body else None, "conversation": None if run.ephemeral else {"id": run.thread_id},
-        "parallel_tool_calls": True, "tool_choice": "auto", "tools": [], "store": not run.ephemeral, "text": {"format": {"type": "text"}},
-        "metadata": run.metadata, "background": bool(body and body.background),
+        "incomplete_details": None, "instructions": asked.get("instructions"), "model": asked.get("model", run.agent_id),
+        "output": output, "previous_response_id": asked.get("previous_response_id"), "conversation": None if run.ephemeral else {"id": run.thread_id},
+        "parallel_tool_calls": True, "tool_choice": "auto", "tools": asked.get("tools", []), "store": not run.ephemeral, "text": {"format": {"type": "text"}} | asked.get("text", {}),
+        "metadata": run.metadata, "background": asked.get("background", False),
         "usage": {
             "input_tokens": i, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": o, "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": i + o,
         } if i or o else None,
@@ -150,8 +188,10 @@ async def create_response(
 ) -> dict[str, Any] | Response:
     """Stored unless `store` is false; go on with `previous_response_id` or `conversation`. A call that waits for the user comes
     back as `mcp_approval_request`, a question or a tool of the client as `function_call`. Send the answers as `input`, with
-    `previous_response_id`: the same response then goes on."""
+    `previous_response_id`: the same response then goes on. An older `previous_response_id` starts a new conversation from there."""
     _check(body, c)
+    schema = answer_schema((body.text or {}).get("format"), "text.format")
+    request = {"schema": schema, "tools": _tools(body, c), "echo": _echo(body)}
     if body.stream:
         check_streams(c, p)
     messages, decisions = await _read(body, c)
@@ -170,36 +210,74 @@ async def create_response(
             if isinstance(body.conversation, dict)
             else body.conversation
         )
-        if before and (await c.runs.newest(before.thread_id)).id != before.id:
-            raise Conflict(
-                "the conversation has gone on since; 'previous_response_id' must be its last response"
-            )
         if body.instructions and not before and not c.settings.api.ignore_client_tools:
             # They have only the user's authority, as in chat completions, and the conversation keeps them.
             messages.insert(0, {"role": "user", "content": body.instructions})
-        run = await c.runs.create(
-            p,
-            body.model,
-            messages,
-            thread_id=thread,
-            metadata=body.metadata,
-            ephemeral=not body.store,
-            enqueue=body.background,
-        )
+        branch = None
+        if (
+            before and (await c.runs.newest(before.thread_id)).id != before.id
+        ):  # the conversation has gone on since
+            branch = await c.threads.branch(p, before.id)
+            thread = branch.id
+        try:
+            run = await c.runs.create(
+                p,
+                body.model,
+                messages,
+                thread_id=thread,
+                metadata=body.metadata,
+                ephemeral=not body.store,
+                enqueue=body.background,
+                request=request,
+            )
+        except Exception:
+            if branch:
+                await c.threads.delete(p, branch.id)
+            raise
     task = None if body.background else c.runs.start_inline(run.id)
     if body.stream:
         return EventSourceResponse(
-            counted(c, p, _stream(c, p, run, body, after)),
+            counted(c, p, _stream(c, p, run, after)),
             headers={"X-Run-Id": run.id, "X-Accel-Buffering": "no"},
             ping=15,
         )
     response.headers["X-Run-Id"] = run.id
-    return await _view(c, await c.runs.wait(p, run.id, task) if task else run, body)
+    return await _view(c, await c.runs.wait(p, run.id, task) if task else run)
 
 
 @router.get("/{response_id}")
 async def get_response(response_id: str, c: C, p: Chat) -> dict[str, Any]:
     return await _view(c, await _previous(c, p, response_id))
+
+
+@router.get("/{response_id}/input_items")
+async def list_input_items(
+    response_id: str, c: C, p: Chat, order: Literal["asc", "desc"] = "desc"
+) -> dict[str, Any]:
+    run = await _previous(c, p, response_id)
+    items = []
+    for n, m in enumerate(run.input):
+        text = (
+            {"type": "output_text", "annotations": []} if m["role"] == "assistant" else {"type": "input_text"}
+        )
+        items.append(
+            {
+                "id": f"msg_{run.id}_{n}",
+                "type": "message",
+                "role": m["role"],
+                "status": "completed",
+                "content": [{**text, "text": m["content"]}],
+            }
+        )
+    if order == "desc":
+        items.reverse()
+    return {
+        "object": "list",
+        "data": items,
+        "first_id": items[0]["id"],
+        "last_id": items[-1]["id"],
+        "has_more": False,
+    }
 
 
 @router.post("/{response_id}/cancel")
@@ -208,9 +286,7 @@ async def cancel_response(response_id: str, c: C, p: Chat) -> dict[str, Any]:
     return await _view(c, await c.runs.cancel(p, run.id))
 
 
-async def _stream(
-    c: Any, p: Principal, run: Run, body: ResponseCreate, after: str | None
-) -> AsyncIterator[ServerSentEvent]:
+async def _stream(c: Any, p: Principal, run: Run, after: str | None) -> AsyncIterator[ServerSentEvent]:
     number = 0
 
     def event(kind: str, **data: Any) -> ServerSentEvent:
@@ -236,12 +312,12 @@ async def _stream(
             event("response.output_text.delta", **at, delta=text, logprobs=[]),
         ]
 
-    started = {**await _view(c, run, body), "status": "in_progress"}
+    started = {**await _view(c, run), "status": "in_progress"}
     yield event("response.created", response=started)
     yield event("response.in_progress", response=started)
-    said = ""
+    said, whole = "", bool((run.request or {}).get("schema"))  # an answer with a schema comes as a whole
     async for e in c.runs.events(p, run.id, after):
-        if e.type == "message.delta":
+        if e.type == "message.delta" and not whole:
             for x in write(e.data["text"], not said):
                 yield x
             said += e.data["text"]
@@ -249,7 +325,7 @@ async def _stream(
     if not said and done.output:  # an answer that was not streamed, such as the one of a guard
         for x in write(said := done.output, True):
             yield x
-    view = await _view(c, done, body, said)
+    view = await _view(c, done, said)
     if said:
         yield event("response.output_text.done", **at, text=said, logprobs=[])
         yield event("response.content_part.done", **at, part={**empty, "text": said})

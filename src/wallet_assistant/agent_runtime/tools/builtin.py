@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from datetime import date
+from collections.abc import Callable, Mapping
+from datetime import date, datetime
 from typing import Any
+from uuid import NAMESPACE_OID, uuid5
 
+from pydantic_ai import Tool
 from pydantic_ai.messages import CompactionPart
 
 from wallet_assistant.adapters.web import Web
@@ -13,11 +15,13 @@ from wallet_assistant.agent_runtime.notes import Notes
 from wallet_assistant.agent_runtime.tools.base import Context, Registry, schema_tool, to_json
 from wallet_assistant.application.knowledge import KnowledgeService
 from wallet_assistant.application.messages import ConversationMessages
-from wallet_assistant.application.ports import UowFactory
+from wallet_assistant.application.ports import RunContext, UowFactory
+from wallet_assistant.application.proposals import SkillProposals
 from wallet_assistant.application.recall import RecallService
+from wallet_assistant.application.schedules import ScheduleService
 from wallet_assistant.config.settings import AgentSettings, ClientTool
 from wallet_assistant.domain.errors import ValidationFailed
-from wallet_assistant.domain.models import CLIENT
+from wallet_assistant.domain.models import CLIENT, Principal, Scope
 
 
 def register_knowledge(tools: Registry, knowledge: KnowledgeService) -> None:
@@ -74,8 +78,10 @@ READ = {
 }
 
 
-def _summarised(ctx: Context) -> bool:
+def summarised(ctx: Context) -> bool:
     """Whether a summary has replaced the start of the conversation that the model sees."""
+    if (known := vars(ctx).get("summarised")) is not None:  # an activity gets the answer, not the messages
+        return known
     return any(isinstance(p, CompactionPart) for m in ctx.messages for p in m.parts)
 
 
@@ -129,7 +135,7 @@ def register_memory(
         """
         run = ctx.deps.run
         here = settings.recall_this_conversation == "always" or (
-            settings.recall_this_conversation == "after_summary" and _summarised(ctx)
+            settings.recall_this_conversation == "after_summary" and summarised(ctx)
         )
         found = await recall.search(
             run.user_id, query, "" if here else run.thread_id, after=after, before=before
@@ -201,6 +207,72 @@ def register_messages(tools: Registry, messages: ConversationMessages) -> None:
         return await messages.send(ctx.deps.run, ctx.tool_call_id or "", conversation_id, text)
 
 
+def _as_user(run: RunContext) -> Principal:
+    return Principal(
+        f"agent:{run.agent_id}", "agent", frozenset({Scope.CHAT}), run.user_id, groups=frozenset(run.groups)
+    )
+
+
+def register_schedules(tools: Registry, schedules: Callable[[], ScheduleService]) -> None:
+    @tools.add(writes=True)
+    async def create_schedule(
+        ctx: Context, task: str, cron: str = "", at: datetime | None = None, timezone: str = "UTC"
+    ) -> str:
+        """Have something done later, or again and again. Each time you get `task` as a message in a new conversation, so say in it
+        everything that is needed.
+
+        Give either `cron` (minute hour day month weekday, such as `0 9 * * 1-5`) or `at`, one time in the future.
+        `timezone` is that of the user, such as Europe/Istanbul.
+        """
+        run = ctx.deps.run
+        id = str(
+            uuid5(NAMESPACE_OID, f"schedule:{run.run_id}:{ctx.tool_call_id}")
+        )  # a call that is repeated after a crash makes no second one
+        made = await schedules().create(_as_user(run), run.agent_id, cron, timezone, task, at, id)
+        return to_json({"schedule_id": made.id, "next_run_at": made.next_run_at.isoformat()})
+
+    @tools.add()
+    async def list_schedules(ctx: Context) -> str:
+        """List what is planned for the user, with the id of each schedule."""
+        found = await schedules().list(_as_user(ctx.deps.run), 100)
+        return to_json(
+            [
+                {
+                    "schedule_id": s.id,
+                    "task": s.input,
+                    "cron": s.cron,
+                    "timezone": s.timezone,
+                    "enabled": s.enabled,
+                    "next_run_at": s.next_run_at.isoformat(),
+                }
+                for s in found
+            ]
+            or {"message": "nothing is planned"}
+        )
+
+    @tools.add(writes=True)
+    async def cancel_schedule(ctx: Context, schedule_id: str) -> str:
+        """Remove a schedule. The id comes from list_schedules."""
+        await schedules().delete(_as_user(ctx.deps.run), schedule_id)
+        return "Removed."
+
+
+def register_proposals(tools: Registry, proposals: Callable[[], SkillProposals | None]) -> None:
+    @tools.add()
+    async def propose_skill(ctx: Context, name: str, description: str, instructions: str) -> str:
+        """Propose a skill: instructions that you found out for a kind of task and that will help with later ones. An
+        administrator reads it first.
+
+        `description` says when to use it. `instructions` are the steps, in Markdown. No personal data and nothing about this user.
+        """
+        known = proposals()
+        return (
+            await known.propose(ctx.deps.run, name, description, instructions)
+            if known
+            else "Skills cannot be proposed now."
+        )
+
+
 def register_questions(tools: Registry) -> None:
     @tools.add()
     async def ask_user(ctx: Context, question: str, options: list[str] | None = None) -> str:
@@ -211,12 +283,16 @@ def register_questions(tools: Registry) -> None:
         return str(ctx.tool_call_metadata["answer"])  # the run paused before; runtime.py passes the answer on
 
 
-def register_client_tools(tools: Registry, client_tools: Mapping[str, ClientTool]) -> None:
+def client_tool(name: str, description: str, parameters: dict[str, Any]) -> Tool[Any]:
     async def given(ctx: Context, **args: Any) -> str:
         return str(ctx.tool_call_metadata["answer"])  # the run paused before, as for a question to the user
 
+    return schema_tool(given, name, description, parameters, takes_ctx=True)
+
+
+def register_client_tools(tools: Registry, client_tools: Mapping[str, ClientTool]) -> None:
     for name, t in client_tools.items():
-        tools.add(source=CLIENT)(schema_tool(given, name, t.description, t.parameters, takes_ctx=True))
+        tools.add(source=CLIENT)(client_tool(name, t.description, t.parameters))
 
 
 def register_web(tools: Registry, web: Web) -> None:

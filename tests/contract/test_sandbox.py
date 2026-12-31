@@ -13,6 +13,7 @@ from pydantic_ai.workspaces import Workspace, WorkspaceTimeoutError
 from tests.conftest import running
 from tests.integration.test_api import make_agent
 from tests.integration.test_runs import resume
+from wallet_assistant.adapters.llm.fake import ScriptedChatModel
 from wallet_assistant.adapters.skills.library import OWN as SKILLS
 from wallet_assistant.agent_runtime.sandbox import base
 from wallet_assistant.config.settings import SandboxSettings
@@ -155,3 +156,21 @@ async def test_an_agent_uses_it_with_approval(make_settings: Any, user: str) -> 
 
             mine = {"name": f"wallet-assistant-sandbox-{base.ThreadSandbox.name(run['thread_id'])}"}
             assert not docker.from_env().containers.list(filters=mine)
+
+
+async def test_work_on_files_has_to_be_checked(make_settings: Any, user: str) -> None:
+    async with running(make_settings(sandbox=GIVEN), worker=False) as api:
+        agent = await make_agent(
+            api, sandbox=True, verify_commands=["python3 -m unittest*"], smart_search=True
+        )
+        ScriptedChatModel.offered.clear()
+        run = await api.ask(api.as_(user), f"write file {HOME}/n.txt", agent["slug"])
+        assert run["status"] == "succeeded", run
+        assert any("search" in name for name in ScriptedChatModel.offered[-1])
+        plain = await make_agent(api, sandbox=True)
+        other = await api.ask(api.as_(user), f"write file {HOME}/n.txt", plain["slug"])
+        assert (
+            run["usage"]["model_calls"] > other["usage"]["model_calls"]
+        )  # it was sent back to run the check
+        for thread in (run["thread_id"], other["thread_id"]):
+            await api.http.delete(f"/v1/threads/{thread}", headers=api.as_(user))

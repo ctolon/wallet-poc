@@ -58,6 +58,7 @@ The tables are written from the code by `docs/tables.py`, and a test compares th
 |---|---|---|---|
 | `environment` | `development` or `test` or `production` | `development` | production refuses unsafe settings, see security.md |
 | `allow_unapproved_writes` | true or false | `false` | Accept features.hitl=false in production |
+| `allow_agent_code` | true or false | `false` | Accept features.agent_code in production |
 
 ### features
 
@@ -83,8 +84,11 @@ The tables are written from the code by `docs/tables.py`, and a test compares th
 | `features.rate_limit` | true or false | `true` | The limits in `rate_limit` |
 | `features.playground` | true or false | `false` | /playground: a page to try agents and see every step. Operators then get `trace.*` events, which hold prompts and results in full |
 | `features.debug` | true or false | `false` | Users may see the reasoning, tool calls and results of their own runs: they get `trace.*` events, which also hold the prompt. For demos and development |
+| `features.agent_code` | true or false | `false` | Agents with writes_capabilities or writes_answer_formats write Python that runs in this process, with everything it may do. Only answers for somebody with agents:write offer it, and each piece of code waits for approval |
 | `features.harness_info` | true or false | `true` | /v1/admin/harness |
 | `features.live_config` | true or false | `false` | /v1/admin/config and /v1/admin/skills: change settings and skills while the application runs, see `live_config` |
+| `features.skill_proposals` | true or false | `false` | The tool `propose_skill`: agents write skills that count once an administrator approves them. Needs live_config |
+| `features.graph_flows` | true or false | `false` | The flows in agent_runtime/flows/own: steps in an order that code decides, as tools and as agents, see `flows` |
 | `features.conversation_messages` | true or false | `false` | The tools `list_conversations` and `send_to_conversation`: conversations of one user write to each other |
 | `features.mlflow` | true or false | `false` | Prompts from the MLflow Prompt Registry, see `mlflow` |
 
@@ -104,6 +108,7 @@ The tables are written from the code by `docs/tables.py`, and a test compares th
 | `api.security_headers` | map of text | empty | Replace or add response headers; an empty value removes one |
 | `api.docs` | true or false | `true` | /docs and /openapi.json |
 | `api.ignore_client_tools` | true or false | `false` | /v1/chat/completions: drop the tools and system prompt that coding tools send, instead of refusing them |
+| `api.accept_client_tools` | true or false | `false` | /v1/responses: a request may describe functions of its own, which the client then runs. The descriptions reach the model, so whoever may call the API can write into the prompt |
 | `api.max_body_kb` | number | `1024` | Uploads have limits of their own. With features.images there is room for one image more |
 | `api.health_timeout` | number | `3` | For each dependency in /health/ready |
 
@@ -125,7 +130,7 @@ How processes, threads and connections are used. The defaults suit one process p
 
 | Setting | Values | Default | Meaning |
 |---|---|---|---|
-| `auth.methods` | list of `api_key` or `jwt` or `oidc` or `oauth2` or `basic` | `["api_key"]` | Any number, side by side. None at all makes everyone an administrator, which production refuses |
+| `auth.methods` | list of `api_key` or `jwt` or `oidc` or `oauth2` or `basic` or `gateway` | `["api_key"]` | Any number, side by side. None at all makes everyone an administrator, which production refuses |
 | `auth.api_key_pepper` | secret | empty | Mixed into the stored hashes of API keys; changing it makes every key invalid |
 | `auth.jwt.audience` | text | empty | The token must be meant for this service |
 | `auth.jwt.user_claim` | text | `sub` | Claim that holds the user's id |
@@ -167,6 +172,10 @@ How processes, threads and connections are used. The defaults suit one process p
 | `auth.basic.users.<name>.user_id` | text | empty | The login name when empty |
 | `auth.basic.attempts` | number, at least 0 | `20` | Wrong passwords for one name from one address in attempts_minutes, before it has to wait. 0: no limit |
 | `auth.basic.attempts_minutes` | number, at least 1 | `15` | How long a wrong password counts |
+| `auth.gateway.addresses` | list of IPvAnyNetwork | empty | Where the gateway connects from, such as 10.0.3.0/24. Nothing else is believed |
+| `auth.gateway.user_header` | text | `X-User-Id` | Holds the id of the user. The gateway has to replace what a client sends in it |
+| `auth.gateway.groups_header` | text | empty | Holds the groups of the user, separated by commas |
+| `auth.gateway.secret` | secret | empty | When set, the gateway also has to send it in X-Gateway-Secret |
 
 ### security
 
@@ -287,9 +296,13 @@ Prompts from the MLflow Prompt Registry, with `features.mlflow`. Credentials: th
 | `queue.group` | text | `wallet-assistant-workers` | Consumer group of the workers |
 | `queue.max_deliveries` | number | `5` | After that many failures a job goes to the dead letters |
 | `queue.api_key` | secret | empty | Temporal Cloud only |
+| `queue.tls` | true or false | `false` | temporal only, for a server of your own; with `api_key` it is always on |
 | `queue.namespace` | text | `default` | temporal only |
-| `queue.temporal_mode` | `job` or `steps` | `job` | temporal only. `job`: one activity executes a run. `steps`: every answer of the model and the tools it calls are activities of their own, see temporal.md |
+| `queue.temporal_mode` | `job` or `steps` or `workflow` | `job` | temporal only. `job`: one activity executes a run. `steps`: every answer of the model and the tools it calls are activities of their own. `workflow` (experimental): the agent runs inside a workflow, and every request to a model and every tool is an activity, see temporal.md |
 | `queue.lost_after_seconds` | number, at least 15 | `45` | temporal only: silence after which a worker counts as dead |
+| `queue.contents` | `database` or `storage` | `database` | temporal_mode `workflow` only: where large pieces of a conversation are kept that Temporal gets a reference to. `storage` is the file storage |
+| `queue.contents_over_kb` | number, at least 1, at most 1500 | `256` | temporal_mode `workflow` only: what is larger is kept outside of Temporal |
+| `queue.contents_days` | number, at least 1 | `7` | temporal_mode `workflow` only: when these pieces are deleted; at least as long as Temporal keeps finished workflows |
 | `queue.region` | text | `us-east-1` | sqs only |
 | `queue.project` | text | empty | pubsub only |
 
@@ -467,6 +480,8 @@ What all agents share. Everything else belongs to the agent itself: agent_runtim
 | `agents.code_output` | number, at least 1000 | `20000` | Characters that the code may return |
 | `agents.max_file_kb` | number, at least 1 | `1024` | Size of one file that an agent writes, outside of a sandbox |
 | `agents.max_files` | number, at least 1 | `1000` | Files of one conversation, and of one user in /memories/ |
+| `agents.max_artifact_mb` | number, more than 0 | `10` | Size of one file in /artifacts, for agents with `artifacts` |
+| `agents.max_artifacts` | number, at least 1, at most 1000 | `200` | Files of one conversation in /artifacts |
 | `agents.forward_headers` | list of text | empty | Headers of the client that your own tools find in ctx.client_headers |
 | `agents.max_memories` | number, at least 1 | `100` | Notes that `save_memory` keeps for each user |
 | `agents.memory_kinds` | list of `episode` or `procedure` | empty | More kinds of notes: `episode` adds the tool save_episode, for what happened and how it ended. `procedure` adds save_procedure, for how this user wants a task done |
@@ -474,6 +489,9 @@ What all agents share. Everything else belongs to the agent itself: agent_runtim
 | `agents.max_procedures` | number, at least 1 | `20` | Procedures of each user. All of them are in every request |
 | `agents.users_switch_memory` | true or false | `false` | Users may switch their memory off and on with PUT /v1/memories/settings. Off: agents neither read nor write any of it |
 | `agents.refuse_in_notes` | list of `secrets` or `personal_data` or `amounts` | `["secrets", "personal_data"]` | What `save_memory` refuses, whatever the model decides: passwords and keys, numbers and addresses that name a person, amounts of money |
+| `agents.code_folder` | text | `data/agent_code` | Where features.agent_code keeps what agents wrote, one folder for each. All processes need the same one |
+| `agents.scan_notes` | true or false | `false` | Notes and skills that look like an attack, such as hidden instructions or a request to send data away, are not kept or used |
+| `agents.cache_warnings` | true or false | `false` | Logs when a provider suddenly reads far less from its prompt cache, which makes long conversations expensive |
 | `agents.timezone` | text | `UTC` | Where the users are, such as Europe/Istanbul: decides what `date` in a prompt is, and which day an earlier conversation belongs to |
 | `agents.max_message_hops` | number, at least 1 | `4` | How many messages in a row conversations may cause among themselves, with features.conversation_messages |
 | `agents.recall_this_conversation` | `after_summary` or `always` or `never` | `after_summary` | Whether agents also search and read the original messages of the conversation they are in: once a summary has replaced some of them, always, or never |
@@ -489,6 +507,15 @@ What all agents share. Everything else belongs to the agent itself: agent_runtim
 | `agents.max_schedules` | number, at least 1 | `20` | Schedules of each user |
 | `agents.schedule_days` | number, at least 0 | `0` | A schedule stops after this many days until its user switches it on again, which also takes over their present groups; 0 never stops one |
 | `agents.seed` | map of any value | empty | Fields of the first agent that `wallet-assistant-admin seed` sets differently |
+
+### flows
+
+What happens to a graph flow when it waits for the user, or when its process dies.
+
+| Setting | Values | Default | Meaning |
+|---|---|---|---|
+| `flows.save` | `steps` or `restart` | `steps` | steps: each step is saved before the next one, and the flow goes on where it was. restart: only the user's decisions are kept, and it starts again |
+| `flows.save_by_name` | map of `steps` or `restart` | empty | The same for single flows |
 
 ### hitl
 
@@ -838,6 +865,7 @@ This is the body of `POST /v1/agents` under `config`. [agents.md](agents.md) exp
 | `temperature` | number, at least 0, at most 2 | empty | Not together with `thinking` |
 | `thinking` | `low` or `medium` or `high` | empty | How much `model` and `fallback_models` think before they answer. They must support it, and max_tokens must leave room |
 | `tools` | list of text | empty | Names of tools |
+| `flow` | text | empty | Name of a graph flow that answers in place of the model. system_prompt and the model settings then count for the steps that ask the model |
 | `knowledge_base_ids` | list of text | empty | Where `search_knowledge` looks |
 | `knowledge.search` | `hybrid` or `vector` or `words` | empty | Within what the knowledge base is indexed for |
 | `knowledge.words_weight` | number, at least 0, at most 1 | empty | Replaces `knowledge.words_weight` |
@@ -862,6 +890,8 @@ This is the body of `POST /v1/agents` under `config`. [agents.md](agents.md) exp
 | `delegation_scripts` | true or false | `false` | The agent may also write a script that starts many subagents and combines what they find. Only with subagents that read and never ask the user |
 | `planning` | true or false | `false` | Lets the agent keep a to-do list for the conversation |
 | `files` | `none` or `scratch` or `persistent` | `none` | scratch: files that live with the conversation. persistent: also /memories/, kept per user |
+| `artifacts` | true or false | `false` | Adds /artifacts, for files that are results: they are in the file storage, and the user can list and download them. Needs files or the sandbox |
+| `knowledge_files` | true or false | `false` | Adds /knowledge, which holds the documents of knowledge_base_ids as text that can only be read. Needs files or the sandbox |
 | `file_permissions` | list of FilePermission | empty | Which paths may be read and written |
 | `file_permissions[].operations` | list of `read` or `write`, at least 1 long | required | What the rule is about |
 | `file_permissions[].paths` | list of text, at least 1 long | required | Such as /memories/** |
@@ -884,6 +914,27 @@ This is the body of `POST /v1/agents` under `config`. [agents.md](agents.md) exp
 | `compact_tool` | true or false | `false` | Lets the agent summarise the conversation when it sees fit |
 | `clear_tool_results_at_tokens` | number, at least 1000 | empty | Drop old tool results from the context at this length, before summarising |
 | `tool_search` | true or false | `false` | For many tools: the agent looks up the ones it needs |
+| `judge_model` | text | empty | Name from llm.models for the judges and the router below; the agent's own model when empty |
+| `scan_tool_results` | true or false | `false` | Withholds tool results that look like instructions to the agent |
+| `judge_calls` | list of text | empty | Tools whose calls a second model checks first; it blocks the risky ones. Comes before the user's approval and does not replace it |
+| `judge_question` | text, at most 2000 long | empty | What the second model is asked, so that yes means block; a general question about harm when empty |
+| `routes` | map of text | empty | Models to choose from for each answer: name from llm.models and when to take it. The first is used when the choice fails |
+| `advisor` | text | empty | Name from llm.models of a stronger model that the agent may ask for advice |
+| `adaptive_thinking` | true or false | `false` | Thinks harder after a question or a failure than after a tool that simply worked |
+| `tell_budget` | true or false | `false` | Tells the model how many calls and tokens are left |
+| `repair_calls` | true or false | `false` | Repairs broken JSON in tool calls, which small models produce |
+| `watch_every` | number, at least 1, at most 100 | empty | After so many model calls a second model looks at the work and corrects the course |
+| `watch_instructions` | text, at most 5000 long | empty | What it pays attention to |
+| `reminders` | list of text | empty | Said again to the model during long work |
+| `remind_every` | number, at least 1, at most 100 | `10` | Model calls between two reminders |
+| `work_log` | true or false | `false` | Records every tool result in full, also after a summary, and lets the agent search the record |
+| `stale_files` | true or false | `false` | Tells the agent when a file it has read was changed since |
+| `plan_mode` | true or false | `false` | The agent first plans without changing anything, and begins once the user has approved the plan |
+| `background_tools` | list of text | empty | Slow tools that only read; the agent goes on while they run |
+| `writes_capabilities` | true or false | `false` | The agent writes parts of itself in Python, which run in this process from the next answer on. Needs features.agent_code, files: none and no sandbox |
+| `writes_answer_formats` | true or false | `false` | The agent writes a data model for its answer and answers with it. Needs the same as writes_capabilities |
+| `verify_commands` | list of text | empty | Patterns of commands such as `pytest*`; after changing files the agent may not finish before one of them has passed. Needs the sandbox |
+| `smart_search` | true or false | `false` | Finds code by what it does. Needs the sandbox with `rg` in its image |
 | `max_model_calls` | number, at least 1, at most 100 | `25` | In one run |
 | `max_tool_calls` | number, at least 1, at most 100 | `25` | In one run |
 | `max_same_calls` | number, at least 1, at most 100 | `5` | The same tool with the same arguments; after that the agent is told to change its approach |

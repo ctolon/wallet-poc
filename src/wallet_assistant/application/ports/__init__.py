@@ -59,6 +59,8 @@ class UnitOfWork(Protocol):
     knowledge_bases: Repository[m.KnowledgeBase]
     files: Repository[m.StoredFile]
     images: Repository[m.Image]
+    artifacts: Repository[m.Artifact]
+    skill_proposals: Repository[m.SkillProposal]
     spent_tokens: Repository[m.SpentTokens]
     documents: Repository[m.Document]
     source_states: Repository[m.SourceState]
@@ -392,6 +394,10 @@ class RunContext:
     approvals: Mapping[str, str] = field(default_factory=dict)  # what the agent's definition says about them
     groups: tuple[str, ...] = ()  # of the user
     exposure: Exposure = field(default_factory=Exposure)
+    lasting: bool = False  # it goes on without the process that claimed the run, as inside a workflow
+    changes: Callable[[], Awaitable[None]] | None = (
+        None  # to be called before a change that is not on the action ledger
+    )
     lease: str | None = (
         None  # under which the run is executed; a process that lost it may not change anything
     )
@@ -403,6 +409,30 @@ class PendingAction:
     position: int
     tool: str
     args: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """What is needed to execute a run."""
+
+    run: m.Run
+    config: dict[str, Any]
+    ctx: RunContext
+    decisions: Decisions | None
+    started: bool
+    round: int  # how many decisions of the user it has had
+
+
+class RunWorkflows(Protocol):
+    """Executes agents outside of the process that claimed the run, see agent_runtime/workflows.py."""
+
+    def execute(self, run: m.Run, round: int) -> AsyncIterator[RunEvent]: ...
+    async def stop(self, run_id: str) -> None: ...
+    async def forget(self, run_id: str, rounds: int) -> None:
+        """Delete everything that is kept of it."""
+        ...
+
+    async def purge(self, before: datetime) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -431,8 +461,8 @@ class AuditSink(Protocol):
 
 
 class AgentRuntime(Protocol):
-    def validate(self, config: dict[str, Any]) -> dict[str, Any]:
-        """Check an agent definition and return it with defaults filled in. Raises ValidationFailed."""
+    def validate(self, config: dict[str, Any], request: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Check an agent definition, alone or with `Run.request`, and return it with defaults filled in. Raises ValidationFailed."""
         ...
 
     def tools(self) -> list[dict[str, Any]]: ...
@@ -456,6 +486,12 @@ class AgentRuntime(Protocol):
     async def state(self, thread_id: str, config: dict[str, Any]) -> dict[str, Any]: ...
     async def history(self, thread_id: str, config: dict[str, Any], limit: int) -> list[dict[str, Any]]: ...
     async def messages(self, thread_id: str, config: dict[str, Any]) -> list[dict[str, Any]]: ...
+    async def branch(
+        self, thread_id: str, run_id: str, target: str, config: dict[str, Any], before: bool = False
+    ) -> bool:
+        """Copy the conversation as it was at the end of a run to the new thread `target`. False when that is no longer kept."""
+        ...
+
     async def delete_thread(self, thread_id: str) -> None: ...
     async def run_ended(self, run_id: str) -> None:
         """Release what was held for this run only."""

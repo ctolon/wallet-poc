@@ -1,0 +1,31 @@
+# Adds a gateway that signs people in with a JWT, in front of the API: `make gateway`, then http://localhost:8090. To keep it, in .env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.gateway.yml
+# docs/gateway.md explains the pattern, and what has to be different in production.
+
+services:
+  api:
+    environment:
+      AUTH__METHODS: '["api_key", "gateway"]' # api_key for the web application and administrators
+      # Only this one address, not the network: programs on this machine reach the API from the first address of a network.
+      AUTH__GATEWAY__ADDRESSES: '["${GATEWAY_SUBNET:-172.31.250}.10/32"]'
+      AUTH__GATEWAY__USER_HEADER: X-User-Id
+    networks: { data: , edge: , gateway: { aliases: [api] } }
+
+  gateway:
+    image: envoyproxy/envoy:distroless-v1.40.2
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    command: [--config-path, /etc/envoy/envoy.yaml, --log-level, warning]
+    ports: ["127.0.0.1:${GATEWAY_PORT:-8090}:8080"]
+    volumes:
+      - ./deploy/gateway/envoy.yaml:/etc/envoy/envoy.yaml:ro
+      - ./deploy/secrets/gateway_jwks.json:/etc/envoy/jwks.json:ro # public keys only; the private one stays outside
+    depends_on: { api: { condition: service_healthy } }
+    networks: { gateway: { ipv4_address: "${GATEWAY_SUBNET:-172.31.250}.10" } }
+
+networks:
+  gateway:
+    ipam: { config: [{ subnet: "${GATEWAY_SUBNET:-172.31.250}.0/28" }] }

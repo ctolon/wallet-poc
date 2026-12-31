@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Header, Query, Response
 
 from wallet_assistant.api.deps import C, IdempotentRoute, Paged, require
 from wallet_assistant.api.schemas import (
     ApprovalOut,
+    ArtifactOut,
     Capabilities,
     FeedbackCreate,
     FeedbackOut,
@@ -20,6 +22,7 @@ from wallet_assistant.api.schemas import (
     Resume,
     RunOut,
     RunSummary,
+    ThreadBranch,
     ThreadCreate,
     ThreadOut,
     ThreadPatch,
@@ -27,7 +30,7 @@ from wallet_assistant.api.schemas import (
 from wallet_assistant.api.views import check_streams, run_view, stream_run
 from wallet_assistant.application.images import KINDS
 from wallet_assistant.application.runs import approval_view
-from wallet_assistant.domain.errors import Forbidden
+from wallet_assistant.domain.errors import Forbidden, NotFound
 from wallet_assistant.domain.models import ApprovalStatus, Principal, RunStatus, Scope, Thread
 
 router = APIRouter(prefix="/v1", route_class=IdempotentRoute)
@@ -41,8 +44,8 @@ async def capabilities(c: C, p: Chat) -> dict[str, Any]:
     s = c.settings
     return {
         "images": s.features.images, "image_types": list(KINDS), "max_image_mb": s.images.max_mb,
-        "transcription": s.features.speech and c.speech.listens, "speech": s.features.speech and c.speech.speaks,
-        "debug": s.features.debug,
+        "transcription": s.features.speech and c.speech.listens, "speech": s.features.speech and c.speech.speaks, "debug": s.features.debug,
+        "artifacts": True,
     }  # fmt: skip
 
 
@@ -169,6 +172,14 @@ async def update_thread(thread_id: str, body: ThreadPatch, c: C, p: Chat) -> dic
     )
 
 
+@router.post("/threads/{thread_id}/branch", response_model=ThreadOut, tags=["threads"], status_code=201)
+async def branch_thread(thread_id: str, body: ThreadBranch, c: C, p: Chat) -> dict[str, Any]:
+    """A new conversation that begins with this one, up to the given run. This one stays as it is."""
+    if (await c.runs.get(p, body.run_id)).thread_id != thread_id:
+        raise NotFound("this conversation has no such run")
+    return thread_view(await (c.threads.branch_before if body.before else c.threads.branch)(p, body.run_id))
+
+
 @router.delete("/threads/{thread_id}", tags=["threads"], status_code=204)
 async def delete_thread(thread_id: str, c: C, p: Chat) -> None:
     await c.threads.delete(p, thread_id)
@@ -190,6 +201,34 @@ async def thread_history(
 @router.get("/threads/{thread_id}/messages", response_model=Listing[MessageOut], tags=["threads"])
 async def thread_messages(thread_id: str, c: C, p: Chat) -> dict[str, Any]:
     return {"data": await c.threads.messages(p, thread_id)}
+
+
+# --- artifacts ---
+
+
+@router.get("/artifacts", response_model=Page[ArtifactOut], tags=["artifacts"])
+async def list_artifacts(c: C, p: Chat, page: Paged, thread_id: str | None = None) -> dict[str, Any]:
+    """Files that agents made for the user."""
+    return page.wrap(
+        await c.artifacts.list(p, thread_id, page.limit, page.after),
+        lambda x: {f: getattr(x, f) for f in ArtifactOut.model_fields},
+    )
+
+
+@router.get("/artifacts/{artifact_id}/content", tags=["artifacts"])
+async def download_artifact(artifact_id: str, c: C, p: Chat) -> Response:
+    found, data = await c.artifacts.content(p, artifact_id)
+    disposition = f"attachment; filename*=UTF-8''{quote(found.path.rsplit('/', 1)[-1])}"
+    return Response(
+        data,
+        media_type=found.content_type,
+        headers={"Content-Disposition": disposition, "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.delete("/artifacts/{artifact_id}", tags=["artifacts"], status_code=204)
+async def delete_artifact(artifact_id: str, c: C, p: Chat) -> None:
+    await c.artifacts.delete(p, artifact_id)
 
 
 # --- data rights ---

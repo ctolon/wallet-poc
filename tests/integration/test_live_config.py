@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from tests.conftest import Client, running
+from tests.integration.test_api import make_agent
 from wallet_assistant.adapters.live_store import FolderLiveStore, MemoryLiveStore
 from wallet_assistant.config.settings import Settings
 from wallet_assistant.domain.errors import Conflict, ValidationFailed
@@ -208,3 +209,31 @@ def test_memory_is_refused_across_processes(make_settings: Any) -> None:
         make_settings(
             features={"live_config": True}, live_config={"backend": "memory"}, server={"processes": 2}
         )
+
+
+async def test_an_administrator_decides_about_proposed_skills(live: Settings, user: str) -> None:
+    settings = live.model_copy(
+        update={"features": live.features.model_copy(update={"skill_proposals": True})}
+    )
+    async with running(settings, worker=False) as api:
+        agent, h = await make_agent(api, tools=["propose_skill"]), api.as_(user)
+        wish = {
+            "name": "refund-steps",
+            "description": "When a refund is asked for",
+            "instructions": "1. Look up the order.",
+        }
+        said = await api.ask(h, "use propose_skill " + json.dumps(wish), agent["slug"])
+        assert "administrator" in said["output"], said
+        url = "/v1/admin/skill-proposals"
+        assert (await api.http.get(url, headers=h)).status_code == 403
+        [found] = (await api.http.get(url, headers=api.admin, params={"status": "pending"})).json()["data"]
+        assert "Look up the order" in found["text"]
+        assert (await api.http.post(f"{url}/{found['id']}/approve", headers=api.admin)).status_code == 200
+        assert (await api.http.post(f"{url}/{found['id']}/reject", headers=api.admin)).status_code == 409
+        config = (await api.http.get(f"/v1/agents/{agent['id']}", headers=api.admin)).json()["config"]
+        assert config["skills"] == ["refund-steps"]
+        assert (await api.ask(h, "hello", agent["slug"]))["status"] == "succeeded"
+        logs = (await api.http.get("/v1/admin/audit-logs", headers=api.admin)).json()["data"]
+        assert {"skill.proposed", "skill.approved"} <= {x["action"] for x in logs}
+        await api.http.delete(f"/v1/agents/{agent['id']}", headers=api.admin)
+        await api.http.delete("/v1/admin/skills/refund-steps", headers=api.admin)

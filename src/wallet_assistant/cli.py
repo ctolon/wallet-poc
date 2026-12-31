@@ -165,7 +165,14 @@ async def wait(seconds: float) -> None:
 
 def available(config: dict[str, Any], tools: set[str]) -> dict[str, Any]:
     """The seed agent without the tools that are switched off."""
-    return {**config, "tools": [t for t in config["tools"] if t in tools]}
+    from wallet_assistant.agent_runtime.harness import HARNESS_TOOLS
+
+    own = {
+        k: [t for t in config[k] if t in tools or t in HARNESS_TOOLS]
+        for k in ("judge_calls", "background_tools")
+        if k in config
+    }
+    return {**config, **own, "tools": [t for t in config["tools"] if t in tools]}
 
 
 async def seed() -> None:
@@ -350,6 +357,19 @@ async def open_actions() -> None:
             after = (rows[-1].created_at, rows[-1].id)
 
 
+async def drawings(name: str | None) -> None:
+    from wallet_assistant.bootstrap import build
+
+    async with build(local(), single_process=True) as c:
+        flows = c.runtime.flows()
+    if name and name not in flows:
+        sys.exit(
+            f"there is no flow '{name}'; there are: {', '.join(flows) or 'none, see features.graph_flows'}"
+        )
+    for flow in [name] if name else flows:
+        print(f"%% {flow}\n{flows[flow]}")
+
+
 async def settle(key: str, status: str, note: str) -> None:
     from wallet_assistant.bootstrap import build
 
@@ -410,6 +430,7 @@ def main() -> None:
         "--rewrap", action="store_true", help="lock all of them with what security.keys names now"
     )
     sub.add_parser("verify-audit", help="check the audit chain")
+    sub.add_parser("flows", help="draw the graph flows as Mermaid diagrams").add_argument("name", nargs="?")
     sub.add_parser("actions", help="list calls without a confirmed result")
     close = sub.add_parser(
         "settle", help="record the result of an unknown call, after asking the other system"
@@ -503,6 +524,8 @@ def main() -> None:
             asyncio.run(stored_keys(args.new, args.rewrap))
         case "verify-audit":
             asyncio.run(verify_audit())
+        case "flows":
+            asyncio.run(drawings(args.name))
         case "actions":
             asyncio.run(open_actions())
         case "settle":

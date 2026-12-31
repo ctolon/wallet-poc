@@ -32,6 +32,20 @@ flowchart TB
 | Earlier conversations | `features.memory`, and the tools `search_conversations` and `read_conversation` | nobody, they are there | when it searches |
 | Your own | [code](how-to/add-a-memory.md#a-memory-of-your-own) | you decide | you decide |
 
+## Short-term and long-term
+
+What other descriptions of agents call short-term and long-term memory is spread over these layers:
+
+| Common name | Here | Setting |
+|---|---|---|
+| Conversation window, the last N messages | The last messages of a conversation reach the model word for word | `agents.keep_messages` |
+| Summary of older messages | Written once the conversation gets longer than that many tokens; the originals stay in the database and can be searched | `agents.summarize_at_tokens`, or the field of an agent |
+| Long-term memory in a database | Notes in PostgreSQL, one fact each, part of every answer | `features.memory`, and the tool `save_memory` |
+| Semantic recall: embeddings of past conversations | A search by words and meaning together, in the table `run_vectors` | `features.semantic_recall` |
+| Only what is relevant | Earlier conversations reach the model only as the hits of a search | `agents.recall_min_score` |
+
+The first two always work. `features.memory` is on and works for agents that have its tools; `features.semantic_recall` is off, because it needs an embedding model. Users can [switch memory off](#users-who-want-no-memory) for themselves.
+
 ## Which one
 
 ```mermaid

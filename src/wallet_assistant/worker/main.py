@@ -105,9 +105,20 @@ class Worker:
                 log.exception("the queue consumer stopped, restarting")
                 await asyncio.sleep(2)
 
+    async def _think(self) -> None:
+        while self._c.workflows:
+            try:
+                await self._c.workflows.consume()
+            except Exception:
+                log.exception("the worker for workflows stopped, restarting")
+                await asyncio.sleep(2)
+
     async def run(self, stop: asyncio.Event) -> None:
         roles = self._roles or [*dict.fromkeys(ROLES.values()), "scheduler"]
+        thinking: asyncio.Task[None] | None = None
         loops = [asyncio.create_task(self._consume(r)) for r in roles if r != "scheduler"]
+        if self._c.workflows and "runs" in roles:
+            thinking = asyncio.create_task(self._think())
         jobs = list[Periodic]()
         if "scheduler" in roles:
             loops.append(asyncio.create_task(self._publish()))
@@ -121,6 +132,9 @@ class Worker:
         await asyncio.gather(*loops, return_exceptions=True)
         if self._running:
             await asyncio.wait(self._running, timeout=self._c.settings.runs.shutdown_seconds)
+        if thinking:  # after the runs that wait for it
+            thinking.cancel()
+            await asyncio.gather(thinking, return_exceptions=True)
         for t in list(self._running):
             t.cancel()
         await asyncio.gather(*self._running, return_exceptions=True)

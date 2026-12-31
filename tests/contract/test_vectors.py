@@ -124,7 +124,11 @@ async def fill(store: Any, kb: str, doc: str, texts: list[str]) -> None:
         ]
     )
     async with asyncio.timeout(30):  # some stores index a moment later
-        while texts[-1] not in [h.text for h in await store.search([kb], vectors[-1], 20)]:
+        # An approximate index can miss one of hundreds of nearly identical texts for good, so of many any twenty will do.
+        while (
+            texts[-1] not in (found := [h.text for h in await store.search([kb], vectors[-1], 20)])
+            and len(found) < 20
+        ):
             await asyncio.sleep(0.2)
 
 

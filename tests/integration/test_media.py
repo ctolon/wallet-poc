@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import socket
 import threading
@@ -118,6 +119,42 @@ async def test_a_message_with_images(media: Client, user: str) -> None:
     assert (
         await media.http.get(f"/v1/images/{made.json()['id']}", headers=media.as_(user))
     ).status_code == 404
+
+
+async def test_a_branch_keeps_its_images(media: Client, user: str) -> None:
+    h, image = media.as_(user), (await upload(media, user)).json()["id"]
+    first = await say(media, user, "look at this", [image])
+    second = await say(media, user, "and now", [], thread_id=first["thread_id"])
+    url = f"/v1/threads/{first['thread_id']}"
+    full = (await media.http.post(f"{url}/branch", headers=h, json={"run_id": second["id"]})).json()
+    short = (
+        await media.http.post(f"{url}/branch", headers=h, json={"run_id": second["id"], "before": True})
+    ).json()
+    assert (await media.http.delete(url, headers=h)).status_code == 204
+    for thread, messages in ((full, 4), (short, 2)):
+        said = (await media.http.get(f"/v1/threads/{thread['id']}/messages", headers=h)).json()["data"]
+        assert len(said) == messages
+        kept = said[0]["images"][0]["id"]
+        assert (await media.http.get(f"/v1/images/{kept}", headers=h)).content == PNG
+        assert (await say(media, user, "go on", [], thread_id=thread["id"]))["status"] == "succeeded"
+
+
+async def test_images_reach_the_branch_of_a_branch(media: Client, user: str) -> None:
+    h, image = media.as_(user), (await upload(media, user)).json()["id"]
+
+    async def branched(run: Any) -> str:
+        made = await media.http.post(
+            f"/v1/threads/{run['thread_id']}/branch", headers=h, json={"run_id": run["id"]}
+        )
+        return made.json()["id"]
+
+    first = await say(media, user, "look at this", [image])
+    middle = await branched(first)
+    last = await branched(await say(media, user, "and now", [], thread_id=middle))
+    for thread in (middle, first["thread_id"]):
+        assert (await media.http.delete(f"/v1/threads/{thread}", headers=h)).status_code == 204
+    said = (await media.http.get(f"/v1/threads/{last}/messages", headers=h)).json()["data"]
+    assert (await media.http.get(f"/v1/images/{said[0]['images'][0]['id']}", headers=h)).content == PNG
 
 
 async def test_a_conversation_that_begins_with_an_image_has_a_title(media: Client, user: str) -> None:
@@ -265,8 +302,12 @@ async def test_images_and_speech_over_the_openai_api(media: Client, user: str) -
 
     r = await ask({"type": "text", "text": "look"}, {"type": "image_url", "image_url": {"url": URL}})
     assert r.json()["choices"][0]["message"]["content"] == "Echo: look [image/png]", r.text
-    async with media.c.uow() as uow:
-        assert not await uow.images.find(user_id=user)  # a one-off conversation leaves nothing
+    async with asyncio.timeout(5):  # a one-off conversation leaves nothing, once its answer is out
+        while True:
+            async with media.c.uow() as uow:
+                if not await uow.images.find(user_id=user):
+                    break
+            await asyncio.sleep(0.05)
     audio = {"data": base64.b64encode(b"voice").decode(), "format": "wav"}
     r = await ask({"type": "input_audio", "input_audio": audio})
     assert "Ada" in r.text or "world" in r.text.lower()

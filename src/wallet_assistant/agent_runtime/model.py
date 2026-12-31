@@ -412,6 +412,18 @@ class GuardedModel(WrapperModel):
             await asyncio.sleep(self._backoff.wait(attempt))
 
 
+class AsideModel(WrapperModel):
+    """A model that a part of the agent asks, such as a judge or whoever writes the summary. It counts for the limits as well."""
+
+    async def request(self, *args: Any, **kwargs: Any) -> ModelResponse:
+        response = await self._asked(*args, **kwargs)
+        trace.used(response.usage.input_tokens, response.usage.output_tokens)
+        return response
+
+    async def _asked(self, *args: Any, **kwargs: Any) -> ModelResponse:
+        return await self.wrapped.request(*args, **kwargs)
+
+
 def guarded(models: Sequence[tuple[Model, bool, bool]], retries: int, backoff: Backoff) -> Model:
     """Models in order of preference, each with whether its input must be masked and whether it gets its thinking back.
 

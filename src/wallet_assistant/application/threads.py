@@ -6,7 +6,14 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from wallet_assistant.application.audit import Audit
-from wallet_assistant.application.ports import AgentRuntime, EventBus, ObjectStorage, Telemetry, UowFactory
+from wallet_assistant.application.ports import (
+    AgentRuntime,
+    EventBus,
+    ObjectStorage,
+    RunWorkflows,
+    Telemetry,
+    UowFactory,
+)
 from wallet_assistant.application.runs import find_agent, user_of
 from wallet_assistant.domain.errors import Conflict, NotFound
 from wallet_assistant.domain.models import (
@@ -17,6 +24,7 @@ from wallet_assistant.domain.models import (
     MemoryOff,
     Principal,
     Run,
+    RunStatus,
     SpentTokens,
     Thread,
     now,
@@ -32,8 +40,10 @@ class ThreadService:
         audit: Audit,
         telemetry: Telemetry,
         bus: EventBus,
+        artifacts: Any = None,
     ) -> None:
-        self._bus = bus
+        self._bus, self._artifacts = bus, artifacts
+        self.workflows: RunWorkflows | None = None
         self._uow, self._runtime, self._storage, self._audit, self._telemetry = (
             uow,
             runtime,
@@ -100,6 +110,72 @@ class ThreadService:
 
     async def messages(self, principal: Principal, thread_id: str) -> list[dict[str, Any]]:
         return await self._runtime.messages(thread_id, await self._config(principal, thread_id))
+
+    async def branch_before(self, principal: Principal, run_id: str) -> Thread:
+        """As `branch`, but without this run, so that its question can be asked again in other words."""
+        user = user_of(principal)
+        async with self._uow() as uow:
+            run = await uow.runs.get(run_id, user_id=user, ephemeral=False)
+            if not run:
+                raise NotFound("run not found")
+            earlier = await uow.runs.find(
+                limit=1, thread_id=run.thread_id, status=RunStatus.SUCCEEDED, created_at__lt=run.created_at
+            )
+            first = (await uow.runs.find(limit=1, thread_id=run.thread_id, ascending=True))[0]
+        if earlier:
+            return await self.branch(principal, earlier[0].id)
+        source = await self.get(principal, run.thread_id)
+        # Nothing before it was asked here, but a conversation that branched off began with what it took over.
+        if branch := await self._branch(principal, source, first.id, before=True):
+            return branch
+        return await self.create(principal, source.agent_id, source.title, source.metadata)
+
+    async def branch(self, principal: Principal, run_id: str) -> Thread:
+        """A new conversation that begins with this one, up to the end of the run. What came later stays where it is."""
+        user = user_of(principal)
+        async with self._uow() as uow:
+            run = await uow.runs.get(run_id, user_id=user, ephemeral=False)
+            source = run and await uow.threads.get(run.thread_id, user_id=user)
+            if not run or not source:
+                raise NotFound("run not found")
+            if run.status != RunStatus.SUCCEEDED:
+                raise Conflict("a conversation can only branch off after a finished answer")
+        if branch := await self._branch(principal, source, run.id):
+            return branch
+        raise Conflict("the state after this answer is no longer kept")
+
+    async def _branch(
+        self, principal: Principal, source: Thread, run_id: str, before: bool = False
+    ) -> Thread | None:
+        user = user_of(principal)
+        async with self._uow() as uow:
+            thread = await uow.threads.add(
+                Thread(
+                    user,
+                    source.agent_id,
+                    source.title,
+                    source.metadata,
+                    exposed=source.exposed,
+                    branched_from=source.id,
+                )
+            )
+            await uow.commit()
+        try:
+            copied = await self._runtime.branch(
+                source.id, run_id, thread.id, await self._config(principal, thread.id), before=before
+            )
+            if copied and self._artifacts:
+                await self._artifacts.copy(user, source.id, thread.id)
+            await self.get(principal, thread.id)  # the user's data may have been erased meanwhile
+        except BaseException:
+            await self._runtime.delete_thread(thread.id)
+            async with self._uow() as uow:
+                if self._artifacts:
+                    await self._artifacts.remove(uow, thread_id=thread.id)
+                await uow.threads.delete(id=thread.id)
+                await uow.commit()
+            raise
+        return thread
 
     async def delete(self, principal: Principal, thread_id: str) -> None:
         thread = await self.get(principal, thread_id)
@@ -204,6 +280,20 @@ class ThreadService:
                 {"id": f.id, "filename": f.filename, "size": f.size}
                 for f in await _all(uow.files, owner=f"user:{user}")
             ]
+            out["artifacts"] = [
+                {
+                    "id": x.id,
+                    "thread_id": x.thread_id,
+                    "path": x.path,
+                    "size": x.size,
+                    "created_at": x.created_at,
+                }
+                for x in await _all(uow.artifacts, user_id=user)
+            ]
+            out["skill_proposals"] = [
+                {"name": x.name, "text": x.text, "status": x.status, "created_at": x.created_at}
+                for x in await _all(uow.skill_proposals, user_id=user)
+            ]
             await self._audit.record(
                 uow, self._audit.ref(user), "privacy.exported", "user", by=principal.kind
             )
@@ -237,6 +327,7 @@ class ThreadService:
             memories = await uow.memories.delete(user_id=user)
             await uow.schedules.delete(user_id=user)
             await uow.credentials.delete(user_id=user)
+            await uow.skill_proposals.delete(user_id=user)
             await uow.images.delete(user_id=user)  # also those no message names yet
             notes = await self._runtime.delete_files(user)
             await uow.idempotency.delete(user_id=user)  # these hold copies of earlier answers
@@ -293,11 +384,42 @@ class ThreadService:
         await self._runtime.delete_thread(thread_id)
         runs = await _all(uow.runs, thread_id=thread_id)
         await self._bus.forget([r.id for r in runs])
+        if self.workflows:
+            for r in runs:
+                await self.workflows.forget(r.id, len(await _all(uow.approvals, run_id=r.id)))
         for r in runs:  # they still count for the user's quota
             tokens = r.usage.get("input_tokens", 0) + r.usage.get("output_tokens", 0)
             if tokens and r.created_at > now() - timedelta(hours=24):
                 await uow.spent_tokens.add(SpentTokens(r.user_id, tokens, r.created_at))
+        await self._hand_over(uow, thread_id)
+        if self._artifacts:
+            await self._artifacts.remove(uow, thread_id=thread_id)
         await uow.threads.delete(id=thread_id)  # runs, approvals and feedback cascade
+
+    async def _hand_over(self, uow: Any, thread_id: str) -> None:
+        """Images that a branch of this conversation still shows move there; the rest goes."""
+        branches = await _all(uow.threads, branched_from=thread_id)
+        if not branches:
+            return
+        gone, heir = await uow.threads.get(thread_id), branches[0]
+        left = {x.id for x in await _all(uow.images, thread_id=thread_id)}
+        below = [*branches]
+        while left and below:  # also what branched off from a branch
+            branch = below.pop(0)
+            below += await _all(uow.threads, branched_from=branch.id)
+            version = (await uow.agent_versions.find(limit=1, agent_id=branch.agent_id))[0]
+            shown = {
+                i["id"]
+                for m in await self._runtime.messages(branch.id, version.config)
+                for i in m.get("images") or []
+            }
+            for image in left & shown:
+                await uow.images.cas(image, {}, thread_id=heir.id)
+            left -= shown
+        for branch in branches:  # the first one takes the place, so that the others are still found from it
+            await uow.threads.cas(
+                branch.id, {}, branched_from=gone.branched_from if branch is heir else heir.id
+            )
 
     async def _config(self, principal: Principal, thread_id: str) -> dict[str, Any]:
         thread = await self.get(principal, thread_id)

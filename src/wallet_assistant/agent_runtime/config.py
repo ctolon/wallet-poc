@@ -69,6 +69,10 @@ class AgentConfig(BaseModel):
         description="How much `model` and `fallback_models` think before they answer. They must support it, and max_tokens must leave room",
     )
     tools: list[str] = Field(default=[], description="Names of tools")
+    flow: str | None = Field(
+        default=None,
+        description="Name of a graph flow that answers in place of the model. system_prompt and the model settings then count for the steps that ask the model",
+    )
     knowledge_base_ids: list[str] = Field(default=[], description="Where `search_knowledge` looks")
     knowledge: KnowledgeUse = Field(default=KnowledgeUse(), description="How it looks there")
     # --- delegation ---
@@ -92,6 +96,14 @@ class AgentConfig(BaseModel):
     files: Literal["none", "scratch", "persistent"] = Field(
         default="none",
         description="scratch: files that live with the conversation. persistent: also /memories/, kept per user",
+    )
+    artifacts: bool = Field(
+        default=False,
+        description="Adds /artifacts, for files that are results: they are in the file storage, and the user can list and download them. Needs files or the sandbox",
+    )
+    knowledge_files: bool = Field(
+        default=False,
+        description="Adds /knowledge, which holds the documents of knowledge_base_ids as text that can only be read. Needs files or the sandbox",
     )
     file_permissions: list[FilePermission] = Field(
         default=[], description="Which paths may be read and written"
@@ -161,6 +173,78 @@ class AgentConfig(BaseModel):
         default=False, description="For many tools: the agent looks up the ones it needs"
     )
 
+    # --- optional parts, see docs/harness.md ---
+    judge_model: str | None = Field(
+        default=None,
+        description="Name from llm.models for the judges and the router below; the agent's own model when empty",
+    )
+    scan_tool_results: bool = Field(
+        default=False, description="Withholds tool results that look like instructions to the agent"
+    )
+    judge_calls: list[str] = Field(
+        default=[],
+        description="Tools whose calls a second model checks first; it blocks the risky ones. Comes before the user's approval and does not replace it",
+    )
+    judge_question: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="What the second model is asked, so that yes means block; a general question about harm when empty",
+    )
+    routes: dict[str, str] = Field(
+        default={},
+        description="Models to choose from for each answer: name from llm.models and when to take it. The first is used when the choice fails",
+    )
+    advisor: str | None = Field(
+        default=None, description="Name from llm.models of a stronger model that the agent may ask for advice"
+    )
+    adaptive_thinking: bool = Field(
+        default=False,
+        description="Thinks harder after a question or a failure than after a tool that simply worked",
+    )
+    tell_budget: bool = Field(default=False, description="Tells the model how many calls and tokens are left")
+    repair_calls: bool = Field(
+        default=False, description="Repairs broken JSON in tool calls, which small models produce"
+    )
+    watch_every: int | None = Field(
+        default=None,
+        ge=1,
+        le=100,
+        description="After so many model calls a second model looks at the work and corrects the course",
+    )
+    watch_instructions: str | None = Field(
+        default=None, max_length=5000, description="What it pays attention to"
+    )
+    reminders: list[str] = Field(default=[], description="Said again to the model during long work")
+    remind_every: int = Field(default=10, ge=1, le=100, description="Model calls between two reminders")
+    work_log: bool = Field(
+        default=False,
+        description="Records every tool result in full, also after a summary, and lets the agent search the record",
+    )
+    stale_files: bool = Field(
+        default=False, description="Tells the agent when a file it has read was changed since"
+    )
+    plan_mode: bool = Field(
+        default=False,
+        description="The agent first plans without changing anything, and begins once the user has approved the plan",
+    )
+    background_tools: list[str] = Field(
+        default=[], description="Slow tools that only read; the agent goes on while they run"
+    )
+    writes_capabilities: bool = Field(
+        default=False,
+        description="The agent writes parts of itself in Python, which run in this process from the next answer on. Needs features.agent_code, files: none and no sandbox",
+    )
+    writes_answer_formats: bool = Field(
+        default=False,
+        description="The agent writes a data model for its answer and answers with it. Needs the same as writes_capabilities",
+    )
+    verify_commands: list[str] = Field(
+        default=[],
+        description="Patterns of commands such as `pytest*`; after changing files the agent may not finish before one of them has passed. Needs the sandbox",
+    )
+    smart_search: bool = Field(
+        default=False, description="Finds code by what it does. Needs the sandbox with `rg` in its image"
+    )
     # --- limits ---
     max_model_calls: int = Field(default=25, ge=1, le=100, description="In one run")
     max_tool_calls: int = Field(default=25, ge=1, le=100, description="In one run")
@@ -175,6 +259,8 @@ class AgentConfig(BaseModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> AgentConfig:
+        if (self.artifacts or self.knowledge_files) and self.files == "none" and not self.sandbox:
+            raise ValueError("artifacts and knowledge_files need files or the sandbox")
         if self.long_term_memory and self.files != "persistent":
             raise ValueError("long_term_memory needs files: persistent")
         if self.code_tools and not (
@@ -190,6 +276,14 @@ class AgentConfig(BaseModel):
                 )
         if self.thinking and self.temperature is not None:
             raise ValueError("models that think do not accept a temperature; set only one of the two")
+        if (self.writes_capabilities or self.writes_answer_formats) and (
+            self.files != "none" or self.sandbox
+        ):
+            raise ValueError(
+                "an agent that writes code for this process can have neither files nor a sandbox"
+            )
+        if self.writes_answer_formats and self.response_schema is not None:
+            raise ValueError("writes_answer_formats and response_schema exclude each other")
         if self.response_schema is not None and not self.response_schema.get("title"):
             raise ValueError("response_schema needs a title")
         if self.response_schema is not None and self.response_schema.get("type") != "object":

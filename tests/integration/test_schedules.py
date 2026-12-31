@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -10,6 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tests.conftest import Client, running
+from tests.integration.test_api import make_agent
 from wallet_assistant.application.schedules import next_time
 from wallet_assistant.domain.errors import ValidationFailed
 from wallet_assistant.domain.models import now
@@ -107,3 +109,37 @@ async def test_a_schedule_of_a_deleted_agent_stops(make_settings: Any, user: str
         assert await api.c.schedules.start_due() == 0
         [entry] = (await api.http.get("/v1/schedules", headers=h)).json()["data"]
         assert entry["enabled"] is False and entry["last_error"]
+
+
+async def test_an_agent_plans_and_cancels(make_settings: Any, user: str) -> None:
+    async with running(make_settings(hitl={"policy": "none"}), worker=False) as api:
+        agent, h = (
+            await make_agent(api, tools=["create_schedule", "list_schedules", "cancel_schedule"]),
+            api.as_(user),
+        )
+        at = (now() + timedelta(hours=1)).isoformat()
+        run = await api.ask(
+            h, "use create_schedule " + json.dumps({"task": "say hello", "at": at}), agent["slug"]
+        )
+        [made] = (await api.http.get("/v1/schedules", headers=h)).json()["data"]
+        assert made["input"] == "say hello" and made["id"] in run["output"]
+        assert made["id"] in (await api.ask(h, "use list_schedules", agent["slug"]))["output"]
+        await make_due(api, made["id"])
+        assert await api.c.schedules.start_due() == 1
+        await api.ask(
+            h, "use create_schedule " + json.dumps({"task": "daily", "cron": "0 9 * * *"}), agent["slug"]
+        )
+        assert await api.c.schedules.start_due() == 0  # a single time does not come again
+        daily = next(
+            s
+            for s in (await api.http.get("/v1/schedules", headers=h)).json()["data"]
+            if s["input"] == "daily"
+        )
+        stranger = await api.ask(
+            api.as_("other-" + user),
+            "use cancel_schedule " + json.dumps({"schedule_id": daily["id"]}),
+            agent["slug"],
+        )
+        assert "not found" in stranger["output"]
+        await api.ask(h, "use cancel_schedule " + json.dumps({"schedule_id": daily["id"]}), agent["slug"])
+        assert "daily" not in str((await api.http.get("/v1/schedules", headers=h)).json()["data"])

@@ -1,0 +1,51 @@
+# Asks Prometheus for the metric agentburst_jobs_unfinished, which the role `scheduler` writes every 15 seconds.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: { name: worker-runs }
+spec:
+  scaleTargetRef: { name: worker-runs }
+  pollingInterval: 15
+  cooldownPeriod: 300
+  minReplicaCount: 1 # with 0 the first job after a quiet time waits for a pod to start
+  maxReplicaCount: 10
+  fallback: { failureThreshold: 3, replicas: 2 } # when the source does not answer
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus-operated.monitoring:9090
+        query: max(agentburst_jobs_unfinished{kind="run.execute"}) # several schedulers count the same jobs
+        threshold: "12" # jobs of one pod; below runs.worker_concurrency, which is 16
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: { name: worker-documents }
+spec:
+  scaleTargetRef: { name: worker-documents }
+  pollingInterval: 15
+  cooldownPeriod: 300
+  minReplicaCount: 1 # with 0 the first job after a quiet time waits for a pod to start
+  maxReplicaCount: 10
+  fallback: { failureThreshold: 3, replicas: 2 } # when the source does not answer
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus-operated.monitoring:9090
+        query: max(agentburst_jobs_unfinished{kind="document.index"}) # several schedulers count the same jobs
+        threshold: "12" # jobs of one pod; below runs.worker_concurrency, which is 16
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: { name: worker-webhooks }
+spec:
+  scaleTargetRef: { name: worker-webhooks }
+  pollingInterval: 15
+  cooldownPeriod: 300
+  minReplicaCount: 1 # with 0 the first job after a quiet time waits for a pod to start
+  maxReplicaCount: 10
+  fallback: { failureThreshold: 3, replicas: 2 } # when the source does not answer
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus-operated.monitoring:9090
+        query: max(agentburst_jobs_unfinished{kind="webhook.deliver"}) # several schedulers count the same jobs
+        threshold: "12" # jobs of one pod; below runs.worker_concurrency, which is 16

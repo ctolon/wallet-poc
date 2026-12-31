@@ -18,6 +18,7 @@ from typing import Any
 from pydantic import SecretStr, TypeAdapter, ValidationError
 
 from wallet_assistant.adapters.skills.library import SkillLibrary, valid
+from wallet_assistant.agent_runtime.notes import attack
 from wallet_assistant.application.audit import Audit
 from wallet_assistant.application.ports import LiveStore, PromptSource, UowFactory
 from wallet_assistant.config.settings import LIVE_SECTIONS, Settings
@@ -275,6 +276,10 @@ class LiveConfig:
                 raise ValidationFailed(
                     "with this skill, all skills together would be larger than skills.max_mb"
                 )
+            if self.settings.agents.scan_notes:
+                for path, text in files.items():
+                    if threat := attack(text, path):
+                        raise ValidationFailed(f"{path} looks like an attack on the agent: {threat}")
             return await self._save_skill(p, entry, name, {"files": files}, "skill.saved")
 
     async def delete_skill(self, p: Principal, name: str) -> None:

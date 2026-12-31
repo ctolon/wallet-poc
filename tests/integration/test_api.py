@@ -350,7 +350,7 @@ async def test_disabled_features_do_not_exist(make_settings: Any) -> None:
         ):
             assert (await api.http.get(path, headers=api.admin)).status_code == 404, path
         tools = {t["name"] for t in (await api.http.get("/v1/admin/tools", headers=api.admin)).json()["data"]}
-        assert tools == {"hello_world", "send_message", "ask_user"}
+        assert tools == {"hello_world", "send_message", "save_result", "ask_user"}
 
 
 async def test_health(api: Client) -> None:

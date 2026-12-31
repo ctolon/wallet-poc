@@ -432,6 +432,28 @@ class KnowledgeService:
             found = await uow.knowledge_bases.find(limit=len(kb_ids) or 1, id=kb_ids) if kb_ids else []
         return [kb for kb in found if allowed(groups, kb.allowed_groups)]
 
+    async def texts_of(self, kb_ids: list[str], groups: Sequence[str]) -> list[tuple[str, Document]]:
+        """Every document that somebody in `groups` may read, with the name of its knowledge base."""
+        out: list[tuple[str, Document]] = []
+        for kb in await self.readable(kb_ids, groups):
+            after = None
+            while batch := await self.documents(kb.id, 500, after):
+                out += [
+                    (kb.name, d) for d in batch if d.status == "ready" and allowed(groups, d.allowed_groups)
+                ]
+                after = (batch[-1].created_at, batch[-1].id)
+        return out
+
+    async def text(self, doc: Document) -> str:
+        async with self._uow() as uow:
+            stored = await uow.files.get(doc.file_id)
+        if not stored:
+            raise NotFound("the document is gone")
+        return "\n\n".join(
+            p.text
+            for p in await self._reader.read(stored.filename, await self.storage.get(stored.storage_key))
+        )
+
     async def named(self, kb_ids: list[str], groups: Sequence[str]) -> dict[str, str]:
         return {kb.id: kb.name for kb in await self.readable(kb_ids, groups)}
 

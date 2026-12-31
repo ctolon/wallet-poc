@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
+from contextvars import ContextVar
 from fnmatch import fnmatchcase
 from posixpath import normpath
 from typing import Any
@@ -18,8 +19,16 @@ CHANGES = frozenset(
 )  # tools of the harness that change something
 
 LASTING = frozenset(
-    {"save_memory", "save_episode", "save_procedure"}
+    {"save_memory", "save_episode", "save_procedure", "propose_skill"}
 )  # changes nothing outside, but later conversations read it
+AUTHORING = frozenset(
+    {"author_capability", "author_output_schema"}
+)  # write code that this process runs, so nothing can switch the question off
+
+
+of_client: ContextVar[Collection[str]] = ContextVar(
+    "of_client", default=()
+)  # tools that the current request described itself
 
 
 def _kept(tool: str, args: Mapping[str, Any]) -> bool:
@@ -44,15 +53,24 @@ class Approvals:
 
     def _names(self, tool: str) -> list[str]:
         """`send_message`, and `mcp:github/create_issue` or `a2a:billing/ask_billing` for tools from elsewhere."""
-        source = self._tools[tool].source if tool in self._tools else ""
+        source = (
+            self._tools[tool].source if tool in self._tools else CLIENT if tool in of_client.get() else ""
+        )
         return [f"{source}/{tool}", tool] if source else [tool]
 
     def rule(self, tool: str) -> HitlTool | None:
         return _find(self._s.tools, self._names(tool))
 
+    def reach(self, names: Iterable[str]) -> set[str]:
+        return self._tools.reach(names)
+
     def waits(self, tool: str) -> bool:
         """Whether the result comes from outside: from the user, or from the client that runs the tool."""
-        return tool == ASK_USER or (tool in self._tools and self._tools[tool].source == CLIENT)
+        return (
+            tool == ASK_USER
+            or tool in of_client.get()
+            or (tool in self._tools and self._tools[tool].source == CLIENT)
+        )
 
     def terms(self, tool: str) -> tuple[list[str], int]:
         """How the user may decide, and for how many seconds."""
@@ -74,7 +92,7 @@ class Approvals:
 
         `own` is `approvals` of the agent, `exposed` whether the conversation has read text of strangers.
         """
-        if self.waits(tool):
+        if self.waits(tool) or tool in AUTHORING:
             return True
         if not self._on:
             return False

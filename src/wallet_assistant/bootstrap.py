@@ -46,7 +46,10 @@ from wallet_assistant.adapters.vector.encrypted import EncryptedVectors
 from wallet_assistant.adapters.web import Web
 from wallet_assistant.adapters.webhook_sender import SafeWebhookSender
 from wallet_assistant.agent_runtime import context
+from wallet_assistant.agent_runtime.approvals import Approvals
 from wallet_assistant.agent_runtime.context import own as own_context
+from wallet_assistant.agent_runtime.flows import Flows
+from wallet_assistant.agent_runtime.flows import own as own_flows
 from wallet_assistant.agent_runtime.guards import Checks, Guards
 from wallet_assistant.agent_runtime.guards import own as own_guards
 from wallet_assistant.agent_runtime.guards.models import judges
@@ -61,6 +64,7 @@ from wallet_assistant.agent_runtime.tools.base import Registry, Toolbox, to_json
 from wallet_assistant.application.actions import ActionService
 from wallet_assistant.application.admin import ApiKeyService, WebhookService
 from wallet_assistant.application.agents import AgentService
+from wallet_assistant.application.artifacts import ArtifactService, folders_for
 from wallet_assistant.application.audit import Audit
 from wallet_assistant.application.images import ImageService
 from wallet_assistant.application.knowledge import KnowledgeService
@@ -74,6 +78,7 @@ from wallet_assistant.application.ports import (
     Speech,
     UowFactory,
 )
+from wallet_assistant.application.proposals import SkillProposals
 from wallet_assistant.application.recall import RecallService
 from wallet_assistant.application.runs import RunPolicy, RunService
 from wallet_assistant.application.schedules import ScheduleService
@@ -112,11 +117,15 @@ class Container:
     knowledge: KnowledgeService
     sources: SourceService
     schedules: ScheduleService
+    artifacts: ArtifactService
     skills: SkillLibrary
     api_keys: ApiKeyService
     webhooks: WebhookService
     health: dict[str, Any]
     """Readiness checks by dependency name."""
+    proposals: SkillProposals | None = None
+    workflows: Any = None
+    """Runs agents inside Temporal workflows, with queue.temporal_mode: workflow."""
     recall: RecallService | None = None
     """Embeds finished answers, with features.semantic_recall."""
     audit_sink: AuditSink | None = None
@@ -237,6 +246,7 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
             audit, about_knowledge, settings.storage.max_file_mb * 2**20, settings.runs.max_attempts, settings.retries.documents.wait,
             closing(HttpReranker(settings.rerank)) if settings.rerank.url else None, settings.rerank.candidates,
         )  # fmt: skip
+        artifacts = ArtifactService(uow, storage, lambda: runtime.settings.agents)
         documents_from = SourceService(uow, knowledge, audit, lambda: about_knowledge().sources, connect)
         fixed = Registry()  # these stay; what depends on settings that may change is made in `made_from`
 
@@ -292,6 +302,10 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
         messages = ConversationMessages(uow, lambda: runs, lambda: runtime.settings.agents.max_message_hops)
         if f.conversation_messages:
             builtin.register_messages(fixed, messages)
+        if f.schedules:
+            builtin.register_schedules(fixed, lambda: schedules)
+        if f.skill_proposals:
+            builtin.register_proposals(fixed, lambda: proposals)
         builtin.register_questions(fixed)
         builtin.register_client_tools(fixed, settings.client_tools)
         if f.web_search and (settings.web_search.url or settings.web_search.api_key):
@@ -329,6 +343,10 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
             servers = McpServers(s.mcp_servers if f.mcp else {}, CredentialStore(uow))
             if f.mcp:
                 await mcp_tools.register(tools, servers, f.hitl, s.retries.tools)
+            if f.graph_flows:
+                flows = Flows()
+                own_flows.register(flows)
+                flows.join(tools, s, state[0], Approvals(f.hitl, s.hitl, tools))
             guards = (
                 Guards(s.guardrails, checks, judges(s, guard_http), telemetry.guard_decided)
                 if f.guardrails
@@ -347,7 +365,12 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
                 skills,
             )
             made.names = NameFinder(s.names, guard_http) if s.names.url else None
+            made.mount(folders_for(artifacts, knowledge))
             made.mcp = servers
+            if settings.runs_in_workflows:
+                from wallet_assistant.agent_runtime import durable
+
+                made.durable = durable
             return made
 
         def policy(s: Settings) -> RunPolicy:
@@ -355,11 +378,32 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
             return RunPolicy(
                 r.lease_seconds, r.poll_seconds, r.timeout_seconds, r.max_attempts, r.max_input_chars, r.shutdown_seconds,
                 s.quota.tokens_per_day, s.quota.tokens_per_run, runtime.approvals.terms,
-                step_by_step=in_steps, queued=in_steps,
+                step_by_step=in_steps, queued=in_steps or settings.runs_in_workflows,
             )  # fmt: skip
 
         runtime = await made_from(settings)
         runs = RunService(uow, runtime, bus, actions, audit, telemetry, policy(settings), images.attach)
+
+        workflows: Any = None
+        if settings.runs_in_workflows:
+            from wallet_assistant.adapters.queue.contents import LargeContents
+            from wallet_assistant.adapters.queue.temporal import connect as connect_temporal
+            from wallet_assistant.agent_runtime.durable import PLUGINS
+            from wallet_assistant.agent_runtime.workflows import Workflows
+
+            contents = LargeContents(engine, storage if settings.queue.contents == "storage" else None)
+            client = await connect_temporal(settings.queue, PLUGINS, cipher, contents)
+            workflows = Workflows(client, settings, bus, contents, runs.prepare, actions, runtime)
+            runs.workflows = workflows
+            async for slug, config in current_agents(uow):
+                try:
+                    runtime.validate(config)
+                except ValidationFailed as e:
+                    if (
+                        "temporal" not in e.message.lower()
+                    ):  # such as a tool that is switched off: its runs say so
+                        continue
+                    raise RuntimeError(f"the agent '{slug}' cannot run: {e.message}") from e
 
         async def adopt(changed: Settings) -> Callable[[], None]:
             """Refuses settings that would break an agent that works now."""
@@ -401,18 +445,27 @@ async def build(settings: Settings, *, single_process: bool = False) -> AsyncGen
         if f.rag:
             health |= {"vector": vectors.ping, "storage": storage.ping}
         live = LiveConfig(raw, kept, prompts, adopt, uow, audit, skills)
+        agents = AgentService(uow, runtime, audit)
+        proposals = SkillProposals(uow, audit, agents, live.put_skill) if f.skill_proposals else None
+        schedules = ScheduleService(
+            uow,
+            runs,
+            lambda: runtime.settings.agents.max_schedules,
+            lambda: runtime.settings.agents.schedule_days,
+        )
         container = Container(
             settings=settings, engine=engine, uow=uow, queue=queue, bus=bus,
             limiter=limiter, telemetry=telemetry, audit=audit,
-            logins=closing(Logins(settings.auth)), runtime=runtime, agents=AgentService(uow, runtime, audit),
-            threads=ThreadService(uow, runtime, storage, audit, telemetry, bus), runs=runs, actions=actions, live=live, prompts=prompts, messages=messages,
+            logins=closing(Logins(settings.auth)), runtime=runtime, agents=agents,
+            threads=ThreadService(uow, runtime, storage, audit, telemetry, bus, artifacts), runs=runs, actions=actions, live=live, prompts=prompts, messages=messages,
             images=images, speech=closing(HttpSpeech(settings.speech)),
-            knowledge=knowledge, sources=documents_from,
-            schedules=ScheduleService(uow, runs, lambda: runtime.settings.agents.max_schedules, lambda: runtime.settings.agents.schedule_days),
-            skills=skills,
+            knowledge=knowledge, sources=documents_from, artifacts=artifacts,
+            schedules=schedules,
+            skills=skills, proposals=proposals,
             api_keys=ApiKeyService(uow, audit, settings.auth.api_key_pepper.get_secret_value()),
             webhooks=WebhookService(uow, SafeWebhookSender(settings.webhooks), audit, settings.webhooks.max_attempts, settings.retries.webhooks.wait), health=health,
         )  # fmt: skip
+        container.workflows = container.threads.workflows = workflows
         if kept or prompts:
             closing(live)
             await live.start()

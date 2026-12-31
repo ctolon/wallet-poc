@@ -13,6 +13,9 @@ tests:
         alertname: ActionOutcomeUnknown
         exp_alerts: [{ exp_labels: { severity: critical } , exp_annotations: { summary: "A call to another system has no confirmed result. List them with `wallet-assistant-admin actions` and close them with `settle`." } }]
       - { eval_time: 5m, alertname: ServiceDown, exp_alerts: [] }
+      - eval_time: 5m
+        alertname: SchedulerGone
+        exp_alerts: [{ exp_labels: { severity: critical }, exp_annotations: { summary: "No worker with the role `scheduler`: no job reaches the queue." } }]
   - interval: 15s
     input_series: # the first unknown outcome of a new process
       - { series: 'agentburst_actions_total{tool="send_message",outcome="unknown"}', values: '0x8 1x40' }

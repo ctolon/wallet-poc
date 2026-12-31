@@ -13,7 +13,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from wallet_assistant.agent_runtime.trace import note
 from wallet_assistant.application.ports import RunContext, RunEvent
@@ -335,6 +335,22 @@ class RunGuard:
         except Refused as e:
             self._inputs[REFUSED] = e
             return REFUSED
+
+    def known(self) -> dict[str, Any]:
+        """What another process needs, so that it neither asks a second time nor lets a refused message through."""
+        refused = self._inputs.get(REFUSED)
+        return {
+            "question": self._question,
+            "passed": [k for k, v in self._inputs.items() if not isinstance(v, Refused)],
+            "refused": isinstance(refused, Refused),
+            "answer": refused.answer if isinstance(refused, Refused) else None,
+        }
+
+    def remember(self, known: dict[str, Any]) -> None:
+        self._question = known["question"]
+        self._inputs |= {text: text for text in known["passed"]}
+        if known["refused"]:
+            self._inputs[REFUSED] = Refused(known["answer"])
 
     async def result(self, text: str) -> str:
         try:

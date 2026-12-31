@@ -28,4 +28,5 @@ export type Webhook = S["WebhookOut"];
 export type WebhookCreated = S["WebhookCreated"];
 export type ImageInfo = S["ImageInfo"];
 export type Capabilities = S["Capabilities"];
+export type Artifact = S["ArtifactOut"];
 export type Page<T> = { data: T[]; next_cursor: string | null };

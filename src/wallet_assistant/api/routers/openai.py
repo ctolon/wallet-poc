@@ -17,6 +17,7 @@ from wallet_assistant.api.views import check_streams, counted
 from wallet_assistant.application.runs import approval_view
 from wallet_assistant.domain.errors import BadRequest, Unavailable
 from wallet_assistant.domain.models import Agent, Principal, Run, RunStatus, Scope
+from wallet_assistant.domain.schemas import check_schema
 
 router = APIRouter(prefix="/v1", tags=["openai"], route_class=IdempotentRoute)
 Chat = Annotated[Principal, require(Scope.CHAT)]
@@ -60,6 +61,22 @@ async def _messages(body: ChatCompletion, persistent: bool, lenient: bool, c: An
     return [m for m in out if m["content"] or m.get("images")]
 
 
+def answer_schema(format: dict[str, Any] | None, named: str) -> dict[str, Any] | None:
+    """The schema that the answer has to follow. `format` is `text.format`, or `response_format`, which keeps the schema one level deeper."""
+    kind = (format or {}).get("type", "text")
+    if not format or kind == "text":
+        return None
+    if kind == "json_object":
+        return {"type": "object", "description": "The answer as a JSON object", "additionalProperties": True}
+    if kind != "json_schema":
+        raise BadRequest(f"'{named}' of type {str(kind)[:40]!r} is not supported")
+    given = format.get("json_schema", format)
+    if not isinstance(given, dict):
+        raise BadRequest(f"'{named}' has no schema")
+    schema, about = check_schema(given.get("schema"), f"'{named}'"), given.get("description")
+    return {**schema, "description": str(about)} if about else schema
+
+
 def _model(a: Agent) -> dict[str, Any]:
     return {
         "id": a.slug,
@@ -96,13 +113,11 @@ async def chat_completions(
     then `wallet_assistant.status` is `interrupted` and the decision goes to `/v1/runs/{id}/resume`."""
     if body.stream:
         check_streams(c, p)
+    schema = answer_schema(body.response_format, "response_format")
     run = await c.runs.create(
-        p,
-        body.model,
-        await _messages(body, bool(x_thread_id), c.settings.api.ignore_client_tools, c),
-        thread_id=x_thread_id,
-        ephemeral=not x_thread_id,
-    )
+        p, body.model, await _messages(body, bool(x_thread_id), c.settings.api.ignore_client_tools, c), thread_id=x_thread_id, ephemeral=not x_thread_id,
+        request={"schema": schema} if schema else None,
+    )  # fmt: skip
     base = {"id": f"chatcmpl-{run.id}", "created": int(run.created_at.timestamp()), "model": body.model}
     task = c.runs.start_inline(run.id)
     if body.stream:
@@ -143,7 +158,9 @@ async def _stream(
     yield chunk({"role": "assistant", "content": ""})
     said = False
     async for e in c.runs.events(p, run.id):
-        if e.type == "message.delta":
+        if e.type == "message.delta" and not (run.request or {}).get(
+            "schema"
+        ):  # an answer with a schema comes as a whole
             said = True
             yield chunk({"content": e.data["text"]})
         elif e.type in ("run.succeeded", "run.interrupted"):

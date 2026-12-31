@@ -247,9 +247,10 @@ class ActionService:
         return (
             run is None
             or run.cancel_requested
-            or run.status != RunStatus.RUNNING
-            or run.attempt != ctx.attempt
-            or (ctx.lease is not None and run.lease_owner != ctx.lease)
+            or run.status
+            not in ((RunStatus.RUNNING, RunStatus.QUEUED) if ctx.lasting else (RunStatus.RUNNING,))
+            or (not ctx.lasting and run.attempt != ctx.attempt)
+            or (not ctx.lasting and ctx.lease is not None and run.lease_owner != ctx.lease)
         )
 
     @staticmethod

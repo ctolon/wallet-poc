@@ -18,9 +18,11 @@ from wallet_assistant.application.ports import (
     Decisions,
     EventBus,
     Exposure,
+    Prepared,
     RunContext,
     RunEvent,
     RunProbe,
+    RunWorkflows,
     Telemetry,
     UnitOfWork,
     UowFactory,
@@ -86,6 +88,13 @@ def user_of(principal: Principal) -> str:
     return principal.user_id
 
 
+def _wanted(request: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What of it concerns the agent."""
+    return (
+        {k: request[k] for k in ("schema", "tools", "author") if request.get(k)} or None if request else None
+    )
+
+
 def make_title(messages: list[dict[str, Any]]) -> str:
     text = " ".join(str(messages[0]["content"]).split()) or "Image"
     return text if len(text) <= 60 else text[:59].rstrip() + "…"
@@ -119,6 +128,7 @@ class RunService:
         self._uow, self._runtime, self._bus, self._actions = uow, runtime, bus, actions
         self._audit, self._telemetry, self._policy, self._attach = audit, telemetry, policy, attach
         self._tasks: set[asyncio.Task[Any]] = set()
+        self.workflows: RunWorkflows | None = None  # with queue.temporal_mode: workflow
 
     def use(self, policy: RunPolicy) -> None:
         """New limits, for what happens from now on."""
@@ -139,6 +149,7 @@ class RunService:
         thread_id: str | None = None,
         metadata: dict[str, Any] | None = None,
         system_prompt: str | None = None,
+        request: dict[str, Any] | None = None,
         ephemeral: bool = False,
         enqueue: bool = False,
         open_thread: bool = False,
@@ -154,12 +165,18 @@ class RunService:
             raise Forbidden("system_prompt needs the scope agents:write")
         if sum(len(str(x["content"])) for x in messages) > self._policy.max_input_chars:
             raise ValidationFailed(f"input is longer than {self._policy.max_input_chars} characters")
+        if thread_id and ephemeral:  # it would be deleted at the end
+            raise ValidationFailed("a one-off run has no conversation")
         async with self._uow() as uow:
             limit = await self._set_aside(uow, user)
             agent = await find_agent(uow, agent_ref, principal)
-            if system_prompt:
+            wanted = _wanted(request)
+            if system_prompt or wanted:
                 version = await uow.agent_versions.find(limit=1, agent_id=agent.id, version=agent.version)
-                self._runtime.validate({**version[0].config, "system_prompt": system_prompt})
+                config = version[0].config
+                self._runtime.validate(
+                    {**config, "system_prompt": system_prompt or config["system_prompt"]}, wanted
+                )
             if thread_id:
                 await uow.lock(f"thread:{thread_id}")  # it may be being deleted
                 thread = await uow.threads.get(thread_id, user_id=user, ephemeral=False)
@@ -186,6 +203,9 @@ class RunService:
                 client_headers=principal.client_headers or None,
                 groups=principal.member_of,
                 system_prompt=system_prompt,
+                request={**(request or {}), "trusted": True}
+                if principal.has(Scope.AGENTS_WRITE)
+                else request,
                 token_limit=limit,
             )
             await uow.runs.add(run)  # a partial unique index settles the race between two callers
@@ -416,6 +436,8 @@ class RunService:
             guard.cancel()
         keeper = asyncio.create_task(self._keep_lease(run))
         try:
+            if self.workflows and status != RunStatus.SUCCEEDED:
+                await self.workflows.stop(run.id)
             await self._actions.drain(run.id)
         finally:
             keeper.cancel()
@@ -448,7 +470,7 @@ class RunService:
                     await uow.commit()
             await asyncio.sleep(self._policy.lease_seconds / 3)
 
-    async def _work(self, run: Run, usage: dict[str, int]) -> RunProbe:
+    async def _prepare(self, run: Run) -> tuple[Prepared, RunProbe]:
         async with self._uow() as uow:
             version = await uow.agent_versions.find(limit=1, agent_id=run.agent_id, version=run.agent_version)
             thread = await uow.threads.get(run.thread_id)
@@ -461,12 +483,22 @@ class RunService:
         config = version[0].config
         if run.system_prompt:
             config = {**config, "system_prompt": run.system_prompt}
+        wanted = _wanted(run.request) or {}
+        if config.get("writes_capabilities") or config.get("writes_answer_formats"):
+            wanted["author"] = {"agent": run.agent_id, "may": bool((run.request or {}).get("trusted"))}
+        if wanted:
+            config = {**config, "request": wanted}
         if no_memory:
             config = without_memory(config)
 
         async def expose() -> None:
             async with self._uow() as uow:
                 await uow.threads.cas(run.thread_id, {}, exposed=True)
+                await uow.commit()
+
+        async def changes() -> None:
+            async with self._uow() as uow:
+                await uow.runs.cas(run.id, {}, request={**(run.request or {}), "changed": True})
                 await uow.commit()
 
         ctx = RunContext(
@@ -482,10 +514,26 @@ class RunService:
             config.get("approvals", {}),
             tuple(run.groups),
             Exposure(bool(thread and thread.exposed), expose),
-            run.lease_owner,
+            lasting=self.workflows is not None,
+            changes=changes if self.workflows else None,
+            lease=run.lease_owner,
         )
         # The checkpoint, not the job, says what to do next. That makes a repeated or recovered job safe.
         probe = await self._runtime.probe(run, config)
+        decisions = self._decisions(probe, decided) if probe.pending else None
+        return Prepared(run, config, ctx, decisions, probe.started, len(decided)), probe
+
+    async def prepare(self, run_id: str) -> Prepared:
+        """For whoever executes a run that another process has claimed."""
+        async with self._uow() as uow:
+            run = await uow.runs.get(run_id)
+        if not run:
+            raise NotFound("run not found")
+        return (await self._prepare(run))[0]
+
+    async def _work(self, run: Run, usage: dict[str, int]) -> RunProbe:
+        found, probe = await self._prepare(run)
+        config = found.config
         if not (
             self._policy.step_by_step and probe.started and not probe.pending and run.attempt == 1
         ):  # not for every step
@@ -494,22 +542,34 @@ class RunService:
             return probe
         if not probe.started:
             await self._settle(run, config)
-        decisions = self._decisions(probe, decided) if probe.pending else None
-        if probe.pending and decisions is None:
+        if probe.pending and found.decisions is None:
             return probe
-        async for event in self._runtime.execute(
-            run, config, ctx, decisions, resume=probe.started, one_step=self._policy.step_by_step
-        ):
+        events = (
+            self.workflows.execute(run, found.round)
+            if self.workflows
+            else self._runtime.execute(
+                run,
+                config,
+                found.ctx,
+                found.decisions,
+                resume=probe.started,
+                one_step=self._policy.step_by_step,
+            )
+        )
+        async for event in events:
             if event.type == "usage":
                 for k, v in event.data.items():
                     usage[k] = usage.get(k, 0) + v
+            elif event.type == "total":
+                usage.update(event.data)
             else:
                 if event.type == "sources":
                     known = {(x["document_id"], x["text"]) for x in run.sources}
                     run.sources += [
                         x for x in event.data["sources"] if (x["document_id"], x["text"]) not in known
                     ]
-                await self._emit(run.id, event.type, event.data)
+                if not self.workflows:  # there the workflow does it
+                    await self._emit(run.id, event.type, event.data)
         return await self._runtime.probe(run, config)
 
     async def _settle(self, run: Run, config: dict[str, Any]) -> None:
@@ -573,7 +633,10 @@ class RunService:
         approvals = []
         async with self._uow() as uow:
             for action in probe.pending:
-                allowed, ttl = self._policy.hitl(action.tool)
+                theirs = action.tool in (
+                    (run.request or {}).get("tools") or {}
+                )  # the client runs it and answers
+                allowed, ttl = self._policy.hitl(ASK_USER if theirs else action.tool)
                 approvals.append(
                     Approval(
                         run.id, run.thread_id, run.user_id, action.interrupt_id, action.position, action.tool, action.args,
@@ -625,6 +688,8 @@ class RunService:
     async def _discard(self, run: Run) -> None:
         """Nobody can continue a one-off conversation."""
         await self._runtime.delete_thread(run.thread_id)
+        if self.workflows:
+            await self.workflows.forget(run.id, 0)  # nobody was asked anything
         async with self._uow() as uow:
             await uow.images.delete(thread_id=run.thread_id)
             await uow.commit()

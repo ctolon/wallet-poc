@@ -18,7 +18,7 @@ from wallet_assistant.adapters.files import TEMPORARY, write_file
 from wallet_assistant.adapters.persistence.agent_folder import SEALED, AgentFolder
 from wallet_assistant.adapters.persistence.crypto import Cipher
 from wallet_assistant.adapters.persistence.dialect import beside, is_sqlite, make_engine
-from wallet_assistant.adapters.persistence.tables import STATE_FILE, STATE_TABLES, files, metadata
+from wallet_assistant.adapters.persistence.tables import STATE_FILE, STATE_TABLES, artifacts, files, metadata
 from wallet_assistant.config.settings import Settings
 from wallet_assistant.domain.errors import NotFound
 
@@ -91,9 +91,12 @@ async def _column(
 async def _uploads(engine: AsyncEngine, storage: Any) -> int:
     done = 0
     async with engine.connect() as c:
+        # as `storage_key` in domain/models.py
         keys = [
-            f"files/{id}" for id in (await c.execute(sa.select(files.c.id))).scalars()
-        ]  # as StoredFile.storage_key
+            f"{folder}/{id}"
+            for folder, table in (("files", files), ("artifacts", artifacts))
+            for id in (await c.execute(sa.select(table.c.id))).scalars()
+        ]
     for key in keys:
         try:
             done += await storage.renew(key)

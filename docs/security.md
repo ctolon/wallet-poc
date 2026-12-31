@@ -20,6 +20,7 @@ A run, a conversation or an approval of somebody else answers 404, not 403, so i
 | `oidc` | The same, but only the issuer is configured; its discovery document names the keys | `auth.oidc` |
 | `oauth2` | A token without readable content; the provider is asked (RFC 7662) | `auth.oauth2` |
 | `basic` | User name and password. Only behind TLS | `auth.basic.users`, hashes from `wallet-assistant-admin hash-password` |
+| `gateway` | The user's id in a header, from the addresses of a gateway that has signed the user in | `auth.gateway`, [gateway.md](gateway.md) |
 
 - `methods: []` signs nobody in and makes everybody an administrator. Production refuses it.
 - With several token methods, the issuer in the token decides who checks it. What is no JWT goes to `oauth2`.

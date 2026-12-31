@@ -53,6 +53,7 @@ One conversation works on one message at a time: a second one while it is workin
 | `POST /v1/threads` | Begin a conversation with an agent |
 | `GET /v1/threads` | Those of the user |
 | `POST /v1/agents/{id}/invoke`, `/stream`, `/runs` with `thread_id` | Go on. Without `thread_id` a new conversation begins; its id is in the answer |
+| `POST /v1/threads/{id}/branch` with `run_id` | A copy up to and with that answer, to try another way. With `"before": true` the answer is left out, for "ask again" |
 | `DELETE /v1/threads/{id}` | Delete it with everything that belongs to it |
 
 ## What the client does

@@ -19,7 +19,7 @@ def view(s: Schedule) -> dict[str, Any]:
 @router.post("", response_model=ScheduleOut, status_code=201)
 async def create(body: ScheduleCreate, c: C, p: Chat) -> dict[str, Any]:
     """Every time starts a new conversation. A run that needs an approval waits for the user as usual."""
-    return view(await c.schedules.create(p, body.agent, body.cron, body.timezone, body.input))
+    return view(await c.schedules.create(p, body.agent, body.cron, body.timezone, body.input, body.at))
 
 
 @router.get("", response_model=Page[ScheduleOut])

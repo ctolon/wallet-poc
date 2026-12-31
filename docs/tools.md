@@ -32,6 +32,9 @@ flowchart LR
 | `save_memory`, `forget_memory` | `features.memory` | Remember a preference of the user in every later conversation, and forget it again |
 | `save_episode`, `save_procedure` | `features.memory`, `agents.memory_kinds` | Remember how a piece of work ended, or how the user wants a task done, see [memory.md](memory.md#episodes-and-procedures) |
 | `search_conversations`, `read_conversation` | `features.memory` | Find what was said before by words, by date or the newest, and read it from any place, see [memory.md](memory.md#earlier-conversations). With `agents.recall_tools: separate`, four tools with clearer names take the place of `read_conversation` |
+| `create_schedule`, `list_schedules`, `cancel_schedule` | `features.schedules` | "Remind me on Friday": the agent is asked again, once or regularly, see [how-to/add-a-schedule.md](how-to/add-a-schedule.md#by-the-agent-itself) |
+| `propose_skill` | `features.skill_proposals` | Writes a skill that counts once an administrator approves it |
+| your flows | `features.graph_flows` | Several steps in a fixed order as one tool, see [graph-flows.md](graph-flows.md) |
 | `list_conversations`, `send_to_conversation` | `features.conversation_messages` | See the user's other conversations and write to one, see [sessions.md](sessions.md#let-conversations-write-to-each-other) |
 | `search_knowledge` | `features.rag` | Searches the `knowledge_base_ids` of the agent. The passages become the `sources` of the answer |
 | `web_search`, `fetch_page` | `features.web_search` | Search the web and read a public page. Internal addresses are refused, and personal data is removed from the query. A page can still talk the model into opening an address that carries what it knows: for agents with confidential data set `web_search.allowed_hosts` |
@@ -68,9 +71,15 @@ sequenceDiagram
 ```
 
 - The run waits as it does for a question to the user: the approval has `answer` and `reject` in `allowed_decisions`, and expires after `hitl.question_expires_in_seconds`. One-off conversations have no such tools, because they cannot wait.
-- The descriptions come from you and not with each request. A client that could describe tools could write into the prompt.
+- The descriptions come from you. For those that come with a request, see below.
 - The server does not run the tool and cannot check its result. If users could gain something by sending a false one, use a tool on the server. If it can hold text of strangers, such as a page, add `client/*` to `hitl.untrusted`.
 - Your client has to know the tools. The web application here shows such a call with only a button to refuse it, so add yours to `web/src/components/approval.tsx`. Do not give them to agents that others reach over A2A or MCP: nobody there would run them.
+
+### Tools described in the request
+
+With `api.accept_client_tools: true`, a request to `/v1/responses` may describe functions itself, as with OpenAI. The agent has them for that answer only, beside its own tools, and the call comes back as `function_call`.
+
+The model reads the descriptions, so everyone who may call the API can then write into the prompt. That is fine when your own server is the client. When browsers or strangers call the API directly, keep it off and use `client_tools`. A request cannot take the name of a tool of the server, cannot give subagents a tool, and has at most 64. `hitl.untrusted` covers their results with `client/*` as well.
 
 ## Other agents
 

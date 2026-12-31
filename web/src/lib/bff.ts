@@ -7,7 +7,7 @@ import { userSession, isOpen, renew, staffSession } from "./session";
 
 const FORWARD = ["accept", "content-type", "idempotency-key", "if-match", "last-event-id"];
 const OWNED = /^(runs|threads|images)(\/|$)|^agents\/[^/]+\/runs$/;
-const RETURN = ["content-type", "etag", "retry-after", "x-run-id"];
+const RETURN = ["content-type", "content-disposition", "x-content-type-options", "etag", "retry-after", "x-run-id"];
 
 export function problem(status: number, title: string): Response {
   return Response.json({ title, status }, { status, headers: { "Cache-Control": "no-store" } });
